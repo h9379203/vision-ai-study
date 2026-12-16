@@ -109,18 +109,13 @@ wc -l requirements.txt
 
 다른 곳에서 같은 환경을 만들 때는 `uv venv --python 3.12` 후 `uv pip install -r requirements.txt`를 쓴다.
 
-### 단계 4. .gitignore와 디렉터리 만들기
+### 단계 4. 디렉터리 만들기
+
+`.gitignore`는 저장소에 이미 있다(`.venv/`, `data/`, `models/`, 가중치 파일 등을 제외). 덮어쓰지 말고 필요한 줄만 추가한다.
 
 ```bash
-mkdir -p labs/day01 lessons data models
-cat > .gitignore <<'EOF'
-.venv/
-__pycache__/
-*.pyc
-data/
-models/
-.DS_Store
-EOF
+mkdir -p labs/day01 data models
+cat .gitignore
 ```
 
 ### 단계 5. 환경 점검 스크립트
