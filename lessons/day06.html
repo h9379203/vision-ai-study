@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 6. OpenCV 2: 웹캠 캡처 루프와 FPS 측정 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 프레임 타임라인 */
+#dia{max-width:720px;width:100%;height:auto}
+#dia text{fill:var(--ink);font-size:12px}
+#dia .cap{font-weight:600}
+#dia .sm{font-size:11px;fill:var(--mut)}
+#dia .fr,#dia .lp{cursor:pointer}
+#dia .fr circle{fill:var(--k);stroke:transparent;stroke-width:3}
+#dia .fr text{fill:var(--kt);font-size:10px}
+#dia .fr.drop circle{fill:var(--bg);stroke:var(--mut);stroke-width:1.5;stroke-dasharray:3 2}
+#dia .fr.drop text{fill:var(--mut)}
+#dia .fr.sel circle{stroke:var(--ac);stroke-width:3.5;stroke-dasharray:none}
+#dia .wait{fill:var(--ul);stroke:var(--line)}
+#dia .conv{fill:var(--k)}
+#dia .proc{fill:var(--ac)}
+#dia .show{fill:var(--ink)}
+#dia .lp .pt{fill:#fff;font-weight:600}
+#dia .lp .box{fill:none;stroke:transparent;stroke-width:3}
+#dia .lp.sel .box{stroke:var(--ink)}
+#dia .lnk{stroke:var(--mut);stroke-width:1.2;opacity:.6}
+#dia .lnk.sel{stroke:var(--ac);stroke-width:2.5;opacity:1}
+#dia .axis{stroke:var(--line);stroke-width:1}
+#dia .lat{stroke:var(--ac);stroke-width:3}
+#dia .curve{fill:none;stroke:var(--ac);stroke-width:3}
+#dia .ref{fill:none;stroke:var(--mut);stroke-width:1.5;stroke-dasharray:5 4}
+#dia .dot{fill:var(--ac);stroke:var(--bg);stroke-width:3}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin:6px 0}
+.key i{display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;border:1px solid var(--line)}
+.stat{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+.stat div{border-top:3px solid var(--line);padding-top:6px;font-size:13px;color:var(--mut)}
+.stat b{display:block;font-size:22px;color:var(--ink)}
+.stat div:nth-child(2){border-color:var(--ac)}
+@media(max-width:560px){.stat{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 6 / 70 · 1주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 6 · OpenCV 2: 웹캠 캡처 루프와 FPS 측정</p>
+  <h1>30FPS 카메라 루프는 1ms만 늦어도 15FPS로 떨어진다</h1>
+  <p class="lead">처리 시간 슬라이더를 28ms에서 29ms로 한 칸 옮기면 프레임이 하나씩 버려지며 표시 FPS가 절반이 된다. 읽는 방식을 바꾸면 같은 처리 시간에서 FPS와 지연이 어떻게 달라지는지 보이고, 프레임이나 막대를 누르면 그 반복의 시간 내역이 나온다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li><code>cv2.VideoCapture</code>로 열기 → 읽기 → 처리 → 표시 → 해제 루프를 만들고 실패를 처리한다</li>
+      <li>단계별 시간을 <code>perf_counter</code>로 재고 평균 FPS와 p50·p95를 구분해 읽는다</li>
+      <li>처리 시간과 카메라 주기의 관계로 표시 FPS를 예측하고 실측과 비교한다</li></ul></li>
+    <li><span class="lab">예상 시간</span>75분</li>
+    <li><span class="lab">준비물</span>MacBook 내장 카메라와 터미널 앱의 카메라 권한. 새로 설치하거나 내려받을 것은 없다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="modes" role="group" aria-label="프레임을 읽는 방식">
+      <button data-m="next" aria-pressed="true">다음 프레임 대기 (macOS)</button>
+      <button data-m="latest" aria-pressed="false">최신 1장 보관</button>
+      <button data-m="queue" aria-pressed="false">큐 4장</button>
+    </div>
+    <div class="ctl" id="cams" role="group" aria-label="카메라 FPS">
+      <button data-f="15" aria-pressed="false">카메라 15FPS</button>
+      <button data-f="30" aria-pressed="true">카메라 30FPS</button>
+      <button data-f="60" aria-pressed="false">카메라 60FPS</button>
+    </div>
+    <label class="slider" for="ps"><span>처리 시간 <b id="pv">28 ms</b></span> <input type="range" id="ps" min="1" max="120" step="1" value="28"></label>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전 반복</button>
+      <button id="next">다음 반복</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 640 466" role="group" aria-label="위: 카메라 프레임 도착과 메인 스레드의 대기, 변환, 처리, 표시 구간을 그린 타임라인. 아래: 처리 시간에 따른 표시 FPS 그래프"></svg>
+      <div class="key" aria-hidden="true"><span><i style="background:var(--ul)"></i>read 대기</span><span><i style="background:var(--k)"></i>변환 2ms</span><span><i style="background:var(--ac)"></i>처리</span><span><i style="background:var(--ink)"></i>표시 3ms</span><span>점선 원 = 버린 프레임</span></div>
+      <div class="stat" id="stat"></div>
+      <figcaption>브라우저에서 계산한 모형이다. 변환 2ms와 표시 3ms는 예시 값이고, 노출·전송·화면 출력에 걸리는 시간은 넣지 않았다. 아래 그래프의 실선은 선택한 방식, 점선은 대기 없이 이어서 처리할 때의 상한이다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>캡처 루프는 소켓 수신 루프와 구조가 같다</h2>
+    <p class="sub">열고, 블로킹으로 받고, 처리하고, 끝나면 닫는다. Day 5의 이미지 한 장 처리가 이 루프의 "처리" 자리에 그대로 들어간다. 앞으로 얼굴 검출이나 객체 탐지도 같은 자리에 놓인다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">열기</div><div class="what">VideoCapture(0)</div><div>실패해도 예외가 없다. <code>isOpened()</code>를 확인한다. <code>imread</code>의 <code>None</code> 검사와 같은 습관이다</div></div>
+      <div class="st"><div class="who">읽기</div><div class="what">ok, frame = read()</div><div>새 프레임까지 블로킹한다. <code>ok</code>가 <code>False</code>면 <code>frame</code>은 쓰지 않는다. 성공하면 BGR uint8 배열이다</div></div>
+      <div class="st"><div class="who">처리</div><div class="what">process(frame)</div><div>전처리, 추론, 후처리가 들어간다. 여기 걸린 시간이 FPS를 좌우한다</div></div>
+      <div class="st"><div class="who">표시</div><div class="what">imshow + waitKey(1)</div><div><code>waitKey</code>가 GUI 이벤트를 처리한다. 빼면 창이 갱신되지 않는다. <code>waitKey(0)</code>은 키를 누를 때까지 멈춘다</div></div>
+      <div class="st"><div class="who">해제</div><div class="what">release()</div><div><code>finally</code>에 둔다. 예외로 빠져나가도 카메라를 닫기 위해서다</div></div>
+    </div>
+    <p class="note">카메라가 아니라 동영상 파일을 열면 <code>read()</code>는 실시간을 기다리지 않고 다음 프레임을 바로 준다. 프레임도 버려지지 않는다. 그래서 파일로 잰 FPS는 처리 능력이지 카메라에서 나올 FPS가 아니다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>늦은 프레임을 버릴지 쌓을지가 지연을 정한다</h2>
+    <p class="sub">카메라는 받는 쪽 사정을 봐주지 않는 UDP 송신자와 같다. 처리가 주기보다 느리면 프레임을 버리거나 쌓아야 한다. OpenCV는 운영체제마다 다른 백엔드를 쓰고, 이 선택도 백엔드에 따라 다르다.</p>
+    <table>
+      <thead><tr><th>방식</th><th>표시 FPS</th><th>지연</th><th>만나는 곳</th></tr></thead>
+      <tbody>
+        <tr><td>다음 프레임 대기</td><td>카메라 FPS를 1, 2, 3…으로 나눈 값으로 계단처럼 떨어진다</td><td>대략 처리 시간만큼</td><td>OpenCV의 macOS AVFoundation 백엔드</td></tr>
+        <tr><td>최신 1장 보관</td><td>처리 시간에 반비례해 완만하게 떨어진다</td><td>처리 시간 + 최대 한 주기</td><td>캡처 스레드를 따로 둔 구조(Day 62)</td></tr>
+        <tr><td>큐</td><td>최신 1장과 같다</td><td>큐가 차면 그 길이만큼 옛 장면을 본다</td><td>버퍼를 여러 장 두는 드라이버·스트림</td></tr>
+      </tbody>
+    </table>
+    <h3>macOS에서 계단이 생기는 이유</h3>
+    <p>OpenCV 4.x의 AVFoundation 코드는 카메라 콜백이 최신 프레임 하나를 덮어쓰고 조건 변수에 신호를 보낸다. <code>read()</code>는 "이미 도착한 프레임이 있는가"를 검사하지 않고 곧바로 신호를 기다린다. 조건 변수의 신호는 저장되지 않으므로, 처리하는 동안 도착한 프레임은 놓치고 그다음 프레임까지 기다린다. 술어 검사 없이 <code>cv.wait()</code>를 부른 C++ 코드와 같은 동작이다.</p>
+    <p>30FPS의 주기는 33.3ms다. 변환·처리·표시의 합이 33ms면 매 프레임을 받지만, 34ms면 한 프레임을 놓쳐 반복 주기가 66.7ms가 된다. 대신 오래된 프레임을 받는 일은 없다.</p>
+    <p class="note">인터넷 예제에 자주 나오는 <code>cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)</code>은 이 백엔드가 다루지 않는 속성이다. 이 백엔드가 카메라에서 설정하는 것은 너비, 높이, FPS다. 요청한 값이 그대로 적용된다는 보장도 없으므로 <code>get()</code>과 실제 <code>frame.shape</code>로 확인한다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>FPS 하나만 적으면 어디가 느린지 알 수 없다</h2>
+    <div class="cmp">
+      <div><h3>처리 구간만 잰 1000 / 처리ms</h3>
+        <p><b>답하는 질문:</b> 이 함수는 초당 몇 장까지 처리할 수 있는가</p>
+        <p style="color:var(--mut)">처리 28ms면 35.7이 나온다. 읽기와 표시, 카메라 주기가 빠져 있어 사용자가 보는 값이 아니다.</p></div>
+      <div><h3>반복 전체를 잰 1000 / 평균 반복ms</h3>
+        <p><b>답하는 질문:</b> 화면이 초당 몇 번 바뀌는가</p>
+        <p style="color:var(--mut)">카메라 30FPS에서는 처리를 아무리 줄여도 30을 넘지 못한다. 그래서 모델을 비교할 때는 이 값만으로 부족하다.</p></div>
+    </div>
+    <div class="bufs">
+      <div><div class="big">perf_counter</div><p>구간 측정에는 <code>time.perf_counter()</code>를 쓴다. C++의 <code>steady_clock</code>처럼 뒤로 가지 않는다. <code>time.time()</code>은 시각 보정으로 바뀔 수 있다.</p></div>
+      <div><div class="big">평균은 ms로</div><p>순간 FPS를 평균 내지 않는다. 10ms와 100ms 두 반복의 순간 FPS 평균은 55지만, 실제로는 110ms에 2장이므로 18.2FPS다.</p></div>
+      <div><div class="big">p50 · p95</div><p>p50은 보통의 시간, p95는 100번 중 95번이 그 안에 끝나는 시간이다. 평균이 좋아도 p95가 크면 화면이 끊겨 보인다.</p></div>
+    </div>
+    <p class="note">처음 몇 프레임은 카메라 시작과 창 생성 때문에 느리다. 워밍업으로 버리고 잰다. <code>read</code> 시간에는 카메라를 기다린 시간이 들어 있으므로, 크다고 해서 코드가 느린 것은 아니다. 오히려 여유가 있다는 뜻이다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>카메라 권한과 준비</h3>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day06
+python -c "import cv2; c = cv2.VideoCapture(0); print(c.isOpened()); c.release()"</code></pre></div>
+        <p>처음 실행하면 macOS가 터미널 앱의 카메라 접근을 묻는다. 이때는 허용해도 첫 실행이 <code>False</code>로 끝날 수 있으니 다시 실행한다. 계속 <code>False</code>면 시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 터미널 앱을 켜고 앱을 다시 시작한다. 권한은 Python이 아니라 터미널 앱(Terminal, iTerm, VS Code 등) 단위로 붙는다.</p></li>
+      <li><h3>시간 측정기 만들기</h3>
+        <p>Day 2의 컨텍스트 매니저로 만든다. C++의 RAII 타이머와 같다. Day 7에서도 이 파일을 가져다 쓴다.</p>
+        <div class="code"><span class="file">labs/day06/meter.py</span><pre><code>"""Day 6: 단계별 처리 시간 측정기."""
+from collections import defaultdict, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+import time
+
+import numpy as np
+
+
+class StageTimer:
+    """단계 이름별로 최근 keep개의 시간을 ms 단위로 보관한다."""
+
+    def __init__(self, keep: int = 1000) -&gt; None:
+        self._data: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=keep))
+
+    def add(self, name: str, ms: float) -&gt; None:
+        self._data[name].append(ms)
+
+    @contextmanager
+    def measure(self, name: str) -&gt; Iterator[None]:
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:                                  # 예외가 나도 기록한다
+            self.add(name, (time.perf_counter() - t0) * 1000)
+
+    def reset(self) -&gt; None:
+        self._data.clear()
+
+    def mean(self, name: str, last: int = 30) -&gt; float:
+        """최근 last개의 평균(ms). 기록이 없으면 0."""
+        values = list(self._data.get(name, ()))[-last:]
+        return sum(values) / len(values) if values else 0.0
+
+    def fps(self, last: int = 30) -&gt; float:
+        ms = self.mean("loop", last)
+        return 1000.0 / ms if ms &gt; 0 else 0.0
+
+    def summary(self) -&gt; dict[str, dict[str, float]]:
+        out: dict[str, dict[str, float]] = {}
+        for name, values in self._data.items():
+            a = np.array(values)
+            p50, p95 = np.percentile(a, [50, 95])
+            out[name] = {"n": len(a), "mean": float(a.mean()),
+                         "p50": float(p50), "p95": float(p95), "max": float(a.max())}
+        return out</code></pre></div></li>
+      <li><h3>웹캠 루프</h3>
+        <p><code>--work-ms</code>는 모델 추론을 흉내 내는 부하다. 정한 시간 동안 CPU를 쓰며 돈다. 영상은 저장하지 않고 측정값만 <code>runs/day06/summary.csv</code>에 한 줄씩 덧붙인다.</p>
+        <div class="code"><span class="file">labs/day06/webcam_loop.py</span><pre><code>"""Day 6: 웹캠 캡처 루프와 단계별 시간 측정. q 또는 ESC로 끝낸다."""
+import argparse
+import csv
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from meter import StageTimer
+
+WARMUP = 30          # 측정에서 뺄 처음 프레임 수
+MAX_FAILS = 5        # 연속 읽기 실패 허용 횟수
+CSV_PATH = Path("runs/day06/summary.csv")
+
+
+def parse_args() -&gt; argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument("--camera", type=int, default=0)
+    p.add_argument("--width", type=int, default=1280)
+    p.add_argument("--height", type=int, default=720)
+    p.add_argument("--fps", type=float, default=30)
+    p.add_argument("--frames", type=int, default=300, help="측정할 프레임 수")
+    p.add_argument("--work-ms", type=float, default=0, help="추론을 흉내 낼 시간")
+    return p.parse_args()
+
+
+def open_camera(args: argparse.Namespace) -&gt; cv2.VideoCapture:
+    cap = cv2.VideoCapture(args.camera, cv2.CAP_AVFOUNDATION)
+    if not cap.isOpened():
+        cap.release()
+        raise RuntimeError("카메라를 열 수 없다. 권한과 --camera 번호를 확인할 것")
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    cap.set(cv2.CAP_PROP_FPS, args.fps)
+    return cap
+
+
+def process(frame: np.ndarray, work_ms: float) -&gt; np.ndarray:
+    """Day 7부터 이 자리에 검출기가 들어간다."""
+    end = time.perf_counter() + work_ms / 1000
+    out = cv2.flip(frame, 1)                       # 거울처럼 좌우 반전
+    while time.perf_counter() &lt; end:               # 남은 시간만큼 CPU 사용
+        pass
+    return out
+
+
+def draw_overlay(img: np.ndarray, timer: StageTimer) -&gt; None:
+    text = (f"FPS {timer.fps():4.1f} | read {timer.mean('read'):4.1f}"
+            f"  proc {timer.mean('process'):4.1f}  show {timer.mean('show'):4.1f} ms")
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), base = cv2.getTextSize(text, font, 0.7, 2)
+    cv2.rectangle(img, (0, 0), (tw + 16, th + base + 14), (0, 0, 0), cv2.FILLED)
+    cv2.putText(img, text, (8, th + 7), font, 0.7, (0, 255, 0), 2, cv2.LINE_AA)
+
+
+def run(cap: cv2.VideoCapture, args: argparse.Namespace) -&gt; tuple[StageTimer, tuple[int, ...]]:
+    timer = StageTimer(keep=max(args.frames, 1))
+    shape: tuple[int, ...] = ()
+    count = fails = 0
+    prev: float | None = None
+    while count &lt; WARMUP + args.frames:
+        now = time.perf_counter()
+        if prev is not None:
+            timer.add("loop", (now - prev) * 1000)  # 반복 시작 사이의 간격
+        prev = now
+        if count == WARMUP:
+            timer.reset()                           # 워밍업 기록을 버린다
+
+        with timer.measure("read"):
+            ok, frame = cap.read()
+        if not ok:
+            fails += 1
+            if fails &gt;= MAX_FAILS:
+                raise RuntimeError("프레임을 연속으로 읽지 못했다")
+            continue
+        fails = 0
+        shape = frame.shape
+
+        with timer.measure("process"):
+            view = process(frame, args.work_ms)
+        with timer.measure("draw"):
+            draw_overlay(view, timer)
+        with timer.measure("show"):
+            cv2.imshow("day06", view)
+            key = cv2.waitKey(1) &amp; 0xFF
+        count += 1
+        if key in (ord("q"), 27):
+            break
+    return timer, shape
+
+
+def report(timer: StageTimer, shape: tuple[int, ...], cam_fps: float, work_ms: float) -&gt; None:
+    s = timer.summary()
+    if "loop" not in s:
+        print("측정한 프레임이 없다")
+        return
+    print(f"\nframe {shape} | camera {cam_fps:.1f} FPS | work {work_ms:.0f} ms")
+    print(f"{'stage':&lt;8}{'n':&gt;5}{'mean':&gt;8}{'p50':&gt;8}{'p95':&gt;8}{'max':&gt;8}  (ms)")
+    for name in ("read", "process", "draw", "show", "loop"):
+        v = s[name]
+        print(f"{name:&lt;8}{v['n']:&gt;5}{v['mean']:&gt;8.1f}{v['p50']:&gt;8.1f}"
+              f"{v['p95']:&gt;8.1f}{v['max']:&gt;8.1f}")
+
+    fps = 1000 / s["loop"]["mean"]
+    busy = sum(s[k]["mean"] for k in ("process", "draw", "show"))
+    print(f"측정 FPS {fps:.1f} | 처리만 계산한 FPS {1000 / s['process']['mean']:.1f}")
+    if cam_fps &gt; 0:
+        period = 1000 / cam_fps
+        ticks = int(busy // period) + 1             # 다음 프레임까지 필요한 주기 수
+        print(f"예측 FPS {cam_fps / ticks:.1f} (read 제외 {busy:.1f} ms, 주기 {period:.1f} ms x {ticks})")
+
+    CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not CSV_PATH.exists()
+    with CSV_PATH.open("a", newline="") as f:
+        w = csv.writer(f)
+        if is_new:
+            w.writerow(["height", "width", "work_ms", "fps", "loop_p50", "loop_p95", "process_p50"])
+        w.writerow([shape[0], shape[1], work_ms, f"{fps:.2f}", f"{s['loop']['p50']:.2f}",
+                    f"{s['loop']['p95']:.2f}", f"{s['process']['p50']:.2f}"])
+
+
+def main() -&gt; None:
+    args = parse_args()
+    cap = open_camera(args)
+    try:
+        cam_fps = cap.get(cv2.CAP_PROP_FPS)
+        timer, shape = run(cap, args)
+    finally:                                        # 예외가 나도 카메라를 닫는다
+        cap.release()
+        cv2.destroyAllWindows()
+    report(timer, shape, cam_fps, args.work_ms)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day06/webcam_loop.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, 숫자는 환경마다 다르다)<pre><code>frame (720, 1280, 3) | camera 30.0 FPS | work 0 ms
+stage       n    mean     p50     p95     max  (ms)
+read      300    28.x    28.x    3x.x    3x.x
+process   300     0.x     0.x     0.x     x.x
+draw      300     0.x     0.x     0.x     x.x
+show      300     x.x     x.x     x.x     x.x
+loop      299    33.x    33.x    3x.x    3x.x
+측정 FPS 30.0 | 처리만 계산한 FPS (수천)
+예측 FPS 30.0 (read 제외 x.x ms, 주기 33.3 ms x 1)</code></pre></div>
+        <p>볼 곳은 <code>read</code>다. 한 주기의 대부분이 대기 시간이다. iPhone이 연속성 카메라로 잡히면 <code>--camera 1</code>처럼 번호를 바꿔 내장 카메라를 고른다. 창에 초점이 있어야 <code>q</code> 키가 먹는다.</p></li>
+      <li><h3>계단 확인하기</h3>
+        <p>부하를 바꾸며 네 번 돌린다. 실행 전에 예상 FPS를 먼저 적는다.</p>
+        <div class="code"><pre><code>for ms in 0 20 40 80; do
+  python labs/day06/webcam_loop.py --work-ms $ms --frames 200
+done
+cat runs/day06/summary.csv</code></pre></div>
+        <table>
+          <thead><tr><th>work-ms</th><th>모형의 예상(카메라 30FPS)</th><th>측정 FPS</th><th>loop p50</th><th>loop p95</th></tr></thead>
+          <tbody>
+            <tr><td>0</td><td>30</td><td></td><td></td><td></td></tr>
+            <tr><td>20</td><td>30 (나머지 단계가 13ms 미만일 때)</td><td></td><td></td><td></td></tr>
+            <tr><td>40</td><td>15 (나머지 단계가 26ms 미만일 때)</td><td></td><td></td><td></td></tr>
+            <tr><td>80</td><td>10 (나머지 단계가 20ms 미만일 때)</td><td></td><td></td><td></td></tr>
+          </tbody>
+        </table>
+        <p>예측과 다르면 순서대로 확인한다. <code>show</code>가 예상보다 큰지, <code>camera</code> 값이 30인지, 조명이 어두워 카메라가 실제로는 느리게 보내는지 본다. 스크립트의 예측은 <code>read</code> 안의 BGR 변환 시간을 빼고 계산하므로 주기 경계 근처에서는 틀릴 수 있다.</p></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><b>경계 찾기.</b> <code>--work-ms</code>를 20에서 32까지 2씩 올려 FPS가 30에서 떨어지기 시작하는 값을 찾는다. 경계에서는 두 주기가 섞여 15와 30 사이가 나올 수 있다. 그때 <code>loop</code>의 p50과 p95가 어떻게 벌어지는지 적는다.</li>
+        <li><b>세 프레임마다 처리.</b> <code>process</code>에 <code>count % 3 == 0</code>일 때만 <code>work_ms</code>를 주고, 나머지는 0을 준다. <code>--work-ms 40</code>에서 평균 FPS와 p95를 원래 결과와 비교한다. 검출은 가끔, 표시는 매번 하는 구조가 언제 쓸 만한지 한 줄로 쓴다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 카메라는 30FPS이고 변환·처리·표시의 합이 70ms다. macOS 백엔드의 단일 스레드 루프에서 표시 FPS는 얼마인가? 최신 1장을 보관하는 구조라면 얼마인가?</p>
+        <details><summary>답 보기</summary>70ms는 두 주기(66.7ms)를 넘으므로 세 번째 프레임까지 기다린다. 주기가 100ms가 되어 10FPS다. 최신 1장 보관이면 기다리지 않고 이어서 처리하므로 1000 / 70 = 약 14.3FPS다.</details></div>
+      <div class="q"><p>2. 측정 결과 <code>read</code> 평균이 25ms, <code>process</code>가 4ms다. FPS를 높이려고 <code>read</code>를 최적화해야 하는가?</p>
+        <details><summary>답 보기</summary>아니다. <code>read</code>의 대부분은 다음 프레임을 기다리는 시간일 가능성이 크다. 반복 주기가 카메라 주기와 같다면 병목은 카메라다. FPS를 높이려면 더 높은 FPS를 지원하는 카메라 설정이 필요하고, 그럴 필요가 없다면 남는 25ms는 모델에 쓸 수 있는 예산이다.</details></div>
+      <div class="q"><p>3. 화면 속 내 움직임이 1초쯤 늦게 따라오는데 표시 FPS는 15로 안정적이다. 무엇을 의심하는가?</p>
+        <details><summary>답 보기</summary>어딘가에 프레임이 쌓여 있다. FPS는 처리량이고 지연과 별개다. 15FPS로 처리하는 큐에 15장이 쌓이면 1초 전 장면을 본다. 큐 길이를 줄이거나 오래된 프레임을 버리고 최신 것만 처리해야 한다. 인증이나 경고처럼 반응이 중요한 기능에서는 지연을 따로 재야 한다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.opencv.org/4.x/dd/d43/tutorial_py_video_display.html">OpenCV 튜토리얼: Getting Started with Videos</a></li>
+      <li><a href="https://github.com/opencv/opencv/blob/4.x/modules/videoio/src/cap_avfoundation_mac.mm">OpenCV 소스: macOS AVFoundation 캡처 백엔드</a> (<code>grabImageUntilDate</code>가 다음 프레임을 기다리는 부분)</li>
+      <li><a href="https://docs.python.org/3/library/time.html#time.perf_counter">Python 문서: time.perf_counter</a></li>
+    </ul>
+    <p class="license">라이선스: OpenCV(Apache-2.0, 4.5.0 이후)와 numpy(BSD 계열)는 상용 사용이 가능하다. 오늘은 사전학습 모델이나 데이터셋을 쓰지 않는다. 카메라에는 본인만 나오게 하고 영상은 저장하지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 7. 주간 실습: 웹캠 얼굴 박스 표시. 오늘 루프의 process 자리에 얼굴 검출기 YuNet을 넣고 FPS를 기록한다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const CONV=2,SHOW=3,QMAX=4,WIN=300,END=8000,LIMIT=6000,EPS=1e-6;
+const $=id=>document.getElementById(id);
+const svg=$('dia'),det=$('det'),now=$('now'),stat=$('stat'),playBtn=$('play');
+let mode='next',cam=30,P=28,loops=[],used=new Map(),sel=0,frameSel=null,w0=0,timer=null;
+const NAME={next:'다음 프레임 대기',latest:'최신 1장 보관',queue:'큐 4장'};
+const f1=v=>(Math.round(v*10)/10).toFixed(1);
+const short=v=>Number.isInteger(v)?String(v):v.toFixed(1);
+
+function simulate(){
+  const T=1000/cam,q=[];let t=0,last=0,arr=1;
+  loops=[];used=new Map();
+  while(t<END){
+    let k,g;
+    if(mode==='next'){k=Math.floor(t/T+EPS)+1;g=k*T}
+    else if(mode==='latest'){const n=Math.floor(t/T+EPS);k=n>last?n:last+1;g=Math.max(t,k*T)}
+    else{
+      while(arr*T<=t+EPS){if(q.length<QMAX)q.push(arr);arr++}
+      if(q.length){k=q.shift();g=t}else{k=arr++;g=k*T}
+    }
+    const end=g+CONV+P+SHOW;
+    loops.push({k,skip:k-last-1,t0:t,g,p0:g+CONV,s0:g+CONV+P,end,arr:k*T,lat:end-k*T});
+    used.set(k,loops.length-1);
+    last=k;t=end;
+  }
+}
+// 처리 시간 p일 때의 정상 상태 FPS
+function rate(p,m){
+  const T=1000/cam,B=p+CONV+SHOW;
+  return m==='next'?cam/(Math.floor(B/T+EPS)+1):Math.min(cam,1000/B);
+}
+function maxSel(){let i=loops.length-1;while(i>0&&loops[i].end>LIMIT)i--;return i}
+function fit(){
+  const l=loops[sel],a=Math.min(l.t0,l.arr);
+  if(a<w0||l.end>w0+WIN)w0=Math.max(0,l.end-a>WIN-20?l.end-WIN+10:a-10);
+}
+const X=t=>10+(t-w0)*620/WIN;
+
+function draw(){
+  const act=document.activeElement,key=act&&svg.contains(act)?act.getAttribute('data-key'):null;
+  const T=1000/cam;
+  let links='',bars='',frames='',axis='';
+  loops.forEach((l,i)=>{
+    if(l.end<w0||l.t0>w0+WIN)return;
+    const on=i===sel&&frameSel===null,r=(c,a,b)=>b-a>EPS?`<rect class="${c}" x="${X(a)}" y="104" width="${X(b)-X(a)}" height="36"/>`:'';
+    links+=`<line class="lnk${on?' sel':''}" x1="${X(l.arr)}" y1="54" x2="${X(l.g)}" y2="104"/>`;
+    const a=Math.max(l.p0,w0),b=Math.min(l.s0,w0+WIN),wide=(b-a)*620/WIN;
+    bars+=`<g class="lp${on?' sel':''}" data-key="l${i}" tabindex="0" role="button" aria-label="반복 ${i+1}, 프레임 ${l.k}, 지연 ${f1(l.lat)}ms">`+
+      r('wait',l.t0,l.g)+r('conv',l.g,l.p0)+r('proc',l.p0,l.s0)+r('show',l.s0,l.end)+
+      (wide>52?`<text class="pt" x="${X((a+b)/2)}" y="126" text-anchor="middle">처리 ${P}</text>`:'')+
+      `<rect class="box" x="${X(l.t0)}" y="102" width="${X(l.end)-X(l.t0)}" height="40"/></g>`;
+  });
+  for(let k=Math.max(1,Math.ceil(w0/T-EPS));k*T<=w0+WIN+EPS;k++){
+    const u=used.has(k),on=frameSel!==null?frameSel===k:loops[sel].k===k;
+    frames+=`<g class="fr${u?'':' drop'}${on?' sel':''}" data-key="f${k}" tabindex="0" role="button" aria-label="프레임 ${k}, ${u?'처리함':'버림'}"><circle cx="${X(k*T)}" cy="42" r="12"/><text x="${X(k*T)}" y="46" text-anchor="middle">${k}</text></g>`;
+  }
+  for(let t=Math.ceil(w0/50)*50;t<=w0+WIN;t+=50){
+    const x=X(t),an=x<30?'start':x>605?'end':'middle';
+    axis+=`<line class="axis" x1="${x}" y1="144" x2="${x}" y2="151"/><text class="sm" x="${x}" y="164" text-anchor="${an}">${t}ms</text>`;
+  }
+  const s=loops[sel];
+  const la=X(Math.max(s.arr,w0)),lb=X(Math.min(s.end,w0+WIN)),mid=Math.max(110,Math.min(530,(la+lb)/2));
+  const lat=`<line class="lat" x1="${la}" y1="178" x2="${lb}" y2="178"/><text x="${mid}" y="196" text-anchor="middle">프레임 ${s.k}의 지연 ${f1(s.lat)}ms</text>`;
+  // 아래 그래프
+  const gx=p=>44+(p-1)*576/119,gy=v=>420-v/cam*166;
+  const path=m=>{let d='';for(let p=1;p<=120;p+=.25)d+=(d?'L':'M')+gx(p).toFixed(1)+' '+gy(rate(p,m)).toFixed(1);return d};
+  let g='';
+  [1,2,3,4].forEach(n=>{const v=cam/n;g+=`<line class="axis" x1="44" y1="${gy(v)}" x2="620" y2="${gy(v)}"/><text class="sm" x="38" y="${gy(v)+4}" text-anchor="end">${short(v)}</text>`});
+  g+=`<line class="axis" x1="44" y1="420" x2="620" y2="420"/>`;
+  [1,20,40,60,80,100,120].forEach(p=>{g+=`<text class="sm" x="${gx(p)}" y="436" text-anchor="middle">${p}</text>`});
+  const v=rate(P,mode);
+  svg.innerHTML=`<defs><clipPath id="cw"><rect x="0" y="0" width="640" height="206"/></clipPath></defs>`+
+    `<text class="cap" x="10" y="16">카메라: 프레임 도착</text><text class="cap" x="10" y="94">메인 스레드</text>`+
+    `<g clip-path="url(#cw)">${links}${bars}${frames}${axis}${lat}</g>`+
+    `<text class="cap" x="10" y="236">처리 시간에 따른 표시 FPS</text>${g}`+
+    `<path class="ref" d="${path('latest')}"/><path class="curve" d="${path(mode)}"/>`+
+    `<circle class="dot" cx="${gx(P)}" cy="${gy(v)}" r="8"/>`+
+    `<text class="sm" x="332" y="456" text-anchor="middle">처리 시간(ms)</text>`;
+  if(key){const e=svg.querySelector(`[data-key="${key}"]`);if(e)e.focus({preventScroll:true})}
+}
+function stats(){
+  const a=loops.filter(l=>l.end>=2000&&l.end<=LIMIT);
+  const fps=(a.length-1)*1000/(a[a.length-1].end-a[0].end);
+  const lat=a.reduce((s,l)=>s+l.lat,0)/a.length;
+  const drop=Math.max(0,1-fps/cam)*100;
+  stat.innerHTML=`<div><b>${f1(1000/P)}</b>처리만 계산한 FPS</div><div><b>${f1(fps)}</b>표시 FPS</div><div><b>${Math.round(drop)}%</b>버린 프레임</div><div><b>${f1(lat)}ms</b>평균 지연</div>`;
+}
+function detail(){
+  const T=1000/cam,B=P+CONV+SHOW;
+  if(frameSel!==null&&!used.has(frameSel)){
+    const why=mode==='queue'?'도착했을 때 큐 4칸이 모두 차 있어 들어가지 못했다.':
+      mode==='latest'?'메인 스레드가 가져가기 전에 다음 프레임이 덮어썼다.':
+      '메인 스레드가 앞 프레임을 처리하던 중에 도착했다. 신호를 기다리는 쪽이 없어 그대로 지나갔다.';
+    det.innerHTML=`<h2>프레임 ${frameSel} · 버림</h2><div class="mod"><code>${NAME[mode]}</code></div><dl><dt>도착</dt><dd>${f1(frameSel*T)}ms</dd><dt>버린 이유</dt><dd>${why}</dd><dt>의미</dt><dd>오류나 경고는 나오지 않는다. 표시 FPS가 카메라 FPS보다 낮은 것으로만 알 수 있다.</dd></dl>`;
+    now.innerHTML=`<span>프레임 ${frameSel}</span>처리되지 않고 버려졌다`;
+    return;
+  }
+  const l=loops[sel],n=Math.floor(B/T+EPS)+1;
+  let rule;
+  if(mode==='next')rule=`변환+처리+표시 = ${B}ms, 카메라 주기 = ${f1(T)}ms. ${n===1?'주기 안에 끝나므로 다음 프레임을 바로 받는다.':`그사이 ${n-1}장이 지나가고 ${n}번째 프레임을 받는다. ${short(cam)} / ${n} = ${f1(cam/n)}FPS.`}`;
+  else if(mode==='latest')rule=B<=T?`한 반복 ${B}ms가 주기 ${f1(T)}ms보다 짧아 새 프레임을 기다린다.`:`한 반복 ${B}ms가 주기 ${f1(T)}ms보다 길어 이미 와 있는 최신 프레임을 바로 가져간다. 1000 / ${B} = ${f1(1000/B)}FPS.`;
+  else rule=B<=T?`소비가 생산보다 빨라 큐가 비어 있다. 지연이 쌓이지 않는다.`:`소비가 생산보다 느려 큐가 찬다. FPS는 최신 1장 방식과 같지만, 다음 반복을 누를수록 지연이 커지다가 큐 길이에서 멈춘다.`;
+  det.innerHTML=`<h2>반복 ${sel+1} · 프레임 ${l.k}</h2><div class="mod"><code>${NAME[mode]} · 카메라 ${cam}FPS</code></div><dl>`+
+    `<dt>프레임 도착</dt><dd>${f1(l.arr)}ms</dd><dt>read 대기</dt><dd>${f1(l.g-l.t0)}ms</dd>`+
+    `<dt>변환 + 처리 + 표시</dt><dd>${CONV} + ${P} + ${SHOW} = ${B}ms</dd>`+
+    `<dt>도착에서 표시까지</dt><dd>${f1(l.lat)}ms</dd><dt>직전에 버린 프레임</dt><dd>${l.skip}장</dd>`+
+    `<dt>왜 이렇게 되나</dt><dd class="hook">${rule}</dd></dl>`;
+  now.innerHTML=`<span>반복 ${sel+1}</span>프레임 ${l.k}: ${f1(l.g-l.t0)}ms 기다리고 ${B}ms 일했다`;
+}
+function render(){fit();draw();detail()}
+function rebuild(){simulate();sel=0;frameSel=null;w0=0;$('pv').textContent=P+' ms';stats();render()}
+function go(i){sel=Math.max(0,Math.min(maxSel(),i));frameSel=null;render()}
+function stop(){clearInterval(timer);timer=null;playBtn.textContent='재생'}
+playBtn.addEventListener('click',()=>{
+  if(timer){stop();return}
+  if(sel>=maxSel())go(0);
+  playBtn.textContent='멈춤';
+  const ms=matchMedia('(prefers-reduced-motion: reduce)').matches?1600:900;
+  timer=setInterval(()=>{if(sel>=maxSel()){stop();return}go(sel+1)},ms);
+});
+$('next').addEventListener('click',()=>{stop();go(sel+1)});
+$('prev').addEventListener('click',()=>{stop();go(sel-1)});
+$('ps').addEventListener('input',e=>{stop();P=Number(e.target.value);rebuild()});
+function group(id,fn){
+  $(id).addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    $(id).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    stop();fn(b);rebuild();
+  });
+}
+group('modes',b=>{mode=b.dataset.m});
+group('cams',b=>{cam=Number(b.dataset.f)});
+function pick(e){
+  const el=e.target.closest('[data-key]');if(!el)return false;
+  stop();
+  const key=el.getAttribute('data-key'),n=Number(key.slice(1));
+  if(key[0]==='l'){sel=n;frameSel=null}
+  else if(used.has(n)){sel=used.get(n);frameSel=null}
+  else frameSel=n;
+  render();return true;
+}
+svg.addEventListener('click',pick);
+svg.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&pick(e))e.preventDefault()});
+rebuild();
+}
+</script>
+</body>
+</html>
