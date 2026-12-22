@@ -122,7 +122,7 @@ footer{padding:24px 0 40px;color:var(--mut);font-size:14px;border-top:1px solid 
 footer .nextup{font-size:17px;color:var(--ink);margin:0 0 8px}
 
 /* 목록 페이지 */
-.weeks{display:grid;gap:36px;padding:20px 0 60px}
+.weeks{display:grid;gap:36px;padding-top:20px;padding-bottom:60px}
 .week h2{font-size:26px;margin-bottom:8px}
 .days{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:0}
 .days li{border-top:4px solid var(--line);padding:10px 16px 12px 0}
