@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 3. numpy 1: ndarray와 브로드캐스팅 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 논리 배열과 메모리 버퍼 그림 */
+#dia{max-width:620px}
+#dia text{fill:var(--ink)}
+#dia .lb{font-size:12px;font-weight:600}
+#dia .info{font:13px ui-monospace,monospace}
+#dia .ix{font:10.5px ui-monospace,monospace;fill:var(--mut)}
+#dia .vl{font-size:15px;font-weight:600}
+#dia .of{font:11px ui-monospace,monospace;fill:var(--mut)}
+#dia .ptr{font-size:11px;font-weight:600;fill:var(--ac)}
+#dia .cell{cursor:pointer}
+#dia .cell rect{fill:var(--ul);stroke:var(--line);stroke-width:1.5}
+#dia .mem rect{fill:var(--u);stroke:var(--line);stroke-width:1.5}
+#dia .mem.new rect{fill:var(--k)}
+#dia .mem.new .vl{fill:var(--kt)}
+#dia .mem.off{opacity:.35}
+#dia .on rect{fill:var(--ac)!important;stroke:var(--ac)}
+#dia .on .vl,#dia .on .ix{fill:#fff!important}
+#dia .cell:focus-visible{outline:none}
+#dia .cell:focus-visible rect{stroke:var(--ink);stroke-width:3}
+#arc{fill:none;stroke:var(--ac);stroke-width:2}
+#ah{fill:var(--ac)}
+.formula{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 3 / 70 · 1주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 3 · numpy 1: ndarray와 브로드캐스팅</p>
+  <h1>전치도 브로드캐스팅도 데이터는 그대로 두고 stride만 바꾼다</h1>
+  <p class="lead">연산을 고르면 같은 메모리 12칸이 어떤 shape와 strides로 다시 읽히는지, 또는 새 버퍼로 복사되는지 보인다. 배열의 칸을 누르거나 <b>재생</b>을 누르면 그 요소가 메모리의 몇 번째 바이트에 있는지 계산식과 함께 나온다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>ndarray가 "데이터 버퍼 + dtype·shape·strides"라는 것을 C 배열의 주소 계산식과 연결해 이해한다</li>
+      <li>전치·슬라이싱·reshape이 언제 복사 없이 strides만 바꾸는 view이고, 언제 복사가 일어나는지 구분한다</li>
+      <li>브로드캐스팅 규칙을 익히고, 이미지 채널 정규화와 쌍별 거리 계산에 쓴다</li></ul></li>
+    <li><span class="lab">예상 시간</span>70분</li>
+    <li><span class="lab">준비물</span>없음. Day 1의 <code>.venv</code>에 설치한 numpy를 쓴다. 내려받는 데이터나 모델은 없다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="views" role="group" aria-label="연산">
+      <button data-v="a" aria-pressed="true">a</button>
+      <button data-v="t" aria-pressed="false">a.T</button>
+      <button data-v="s" aria-pressed="false">a[:, ::2]</button>
+      <button data-v="r" aria-pressed="false">a[::-1]</button>
+      <button data-v="re" aria-pressed="false">a.reshape(4, 3)</button>
+      <button data-v="b" aria-pressed="false">broadcast_to(a[0], (3, 4))</button>
+      <button data-v="f" aria-pressed="false">a[[0, 2]]</button>
+      <button data-v="tr" aria-pressed="false">a.T.reshape(12)</button>
+    </div>
+    <div class="ctl" id="types" role="group" aria-label="dtype">
+      <button data-s="1" aria-pressed="false">uint8 (1바이트)</button>
+      <button data-s="4" aria-pressed="true">int32 (4바이트)</button>
+      <button data-s="8" aria-pressed="false">float64 (8바이트)</button>
+    </div>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전 요소</button>
+      <button id="next">다음 요소</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 440 440" role="group" aria-label="위에는 논리적인 배열 칸, 아래에는 그 요소들이 놓인 메모리 버퍼를 그린 그림"></svg>
+      <figcaption>원본은 <code>a = np.arange(12).reshape(3, 4)</code>를 고른 dtype으로 만든 것이다. 아래 띠의 숫자는 버퍼 시작부터의 바이트 오프셋이고, 화살표는 논리 순서로 직전 요소에서 건너온 거리다. 흐린 칸은 이 배열이 읽지 않는 곳이다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>ndarray는 포인터 하나와 그것을 읽는 방법이다</h2>
+    <p class="sub">ndarray는 연속된 바이트 버퍼 하나와 그것을 해석하는 메타데이터로 이루어진다. C++로 쓰면 대략 이런 구조체다.</p>
+    <div class="code"><pre><code>struct NdArray {
+    char*     data;        // 첫 요소의 주소
+    int       ndim;
+    ptrdiff_t shape[ndim];   // 축별 요소 개수
+    ptrdiff_t strides[ndim]; // 축별로 다음 요소까지 건너뛰는 "바이트" 수
+    DType     dtype;         // 요소 한 개의 해석 방법 (itemsize 포함)
+};</code></pre></div>
+    <p><code>a[i, j, k]</code>의 주소는 다음과 같다.</p>
+    <div class="code"><pre><code>addr = data + i*strides[0] + j*strides[1] + k*strides[2]</code></pre></div>
+    <p>C에서 <code>float img[H][W][3]</code>의 <code>img[i][j][k]</code>를 컴파일러가 <code>base + (i*W*3 + j*3 + k)*sizeof(float)</code>로 바꾸는 것과 같은 계산이다. 다른 점은 이 stride 값이 컴파일 타임 상수가 아니라 런타임 필드라는 것이다. C++23의 <code>std::mdspan</code>에 <code>layout_stride</code>를 준 것과 비슷하다. 이 한 가지 때문에 전치, 역순, 건너뛰기 같은 연산이 데이터 이동 없이 메타데이터 수정만으로 끝난다.</p>
+    <h3>(480, 640, 3) uint8 이미지의 strides</h3>
+    <div class="bufs">
+      <div><div class="big">1920</div><p>축 0(행). 한 행이 640x3 = 1,920바이트다.</p></div>
+      <div><div class="big">3</div><p>축 1(열). 한 픽셀이 3바이트다.</p></div>
+      <div><div class="big">1</div><p>축 2(채널). 채널 간격이 1바이트다.</p></div>
+    </div>
+    <p>이 값은 Day 2에서 계산한 프레임 크기 921,600바이트와 같은 맥락이다. 1,920바이트짜리 행이 480개 있다.</p>
+    <p class="note">strides는 요소 개수가 아니라 <b>바이트</b> 단위다. C 포인터 산술은 요소 단위로 움직이지만, numpy는 <code>char*</code> 산술과 같다. 위 그림에서 dtype을 바꾸면 shape는 그대로인데 strides만 달라진다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>dtype을 넓히지 않으면 200 + 100은 44가 된다</h2>
+    <p class="sub">dtype은 요소 하나의 크기와 해석 방법이다.</p>
+    <table>
+      <thead><tr><th>dtype</th><th>크기</th><th>이 과정에서 쓰는 곳</th></tr></thead>
+      <tbody>
+        <tr><td><code>uint8</code></td><td>1바이트</td><td>카메라·이미지 파일의 픽셀</td></tr>
+        <tr><td><code>int32</code>, <code>int64</code></td><td>4, 8바이트</td><td>인덱스, 클래스 번호. 파이썬 정수 리스트의 기본은 <code>int64</code></td></tr>
+        <tr><td><code>float32</code></td><td>4바이트</td><td>모델 입력, 가중치</td></tr>
+        <tr><td><code>float64</code></td><td>8바이트</td><td>파이썬 실수 리스트의 기본. 딥러닝에서는 대개 불필요하다</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>연산 결과의 dtype은 두 피연산자의 타입 승격 규칙으로 정해진다. <code>uint8 + int8</code>은 두 범위를 모두 담는 <code>int16</code>이 된다.</li>
+      <li><b>정수 오버플로는 조용히 감긴다.</b> <code>uint8</code>의 <code>200 + 100</code>은 44다. C의 unsigned 오버플로와 같다. 이미지 밝기를 올릴 때 가장 흔한 버그이므로, 계산 전에 <code>astype(np.int16)</code>이나 <code>float32</code>로 넓히고, 끝에 <code>np.clip(...).astype(np.uint8)</code>로 되돌린다.</li>
+      <li><code>float32</code>의 유효숫자는 약 7자리(<code>eps</code> ≈ 1.2e-7)다. 이후 PyTorch(Day 9)와 ONNX(Day 51~52) 결과를 비교할 때 "완전히 같음"이 아니라 <code>allclose</code>로 판단하는 근거가 된다.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>stride로 표현되면 view, 안 되면 copy다</h2>
+    <p class="sub">배열 연산은 결과가 원본 버퍼를 공유하는 <b>view</b>이거나 새 버퍼를 할당하는 <b>copy</b>다. C++의 <code>std::span</code>/<code>string_view</code>와 값 복사의 차이로 보면 된다.</p>
+    <table>
+      <thead><tr><th>연산</th><th>결과</th><th>이유</th></tr></thead>
+      <tbody>
+        <tr><td>기본 슬라이싱 <code>a[:, 1:3]</code>, <code>a[::2]</code>, <code>a[::-1]</code></td><td>view</td><td>data 포인터 이동 + shape·strides 수정</td></tr>
+        <tr><td>전치 <code>a.T</code>, <code>transpose</code></td><td>view</td><td>shape·strides 항목을 맞바꿈</td></tr>
+        <tr><td><code>reshape</code></td><td>가능하면 view, 불가능하면 copy</td><td>기존 strides로 표현할 수 없는 모양이면 복사</td></tr>
+        <tr><td>정수 배열 인덱싱 <code>a[[0, 2]]</code>, 불리언 마스크 <code>a[a &gt; 5]</code></td><td>copy</td><td>선택된 요소가 일정한 stride로 놓이지 않는다</td></tr>
+        <tr><td><code>a.copy()</code>, <code>astype(...)</code></td><td>copy</td><td>명시적 복사. <code>astype</code>은 dtype이 같아도 기본은 복사한다</td></tr>
+      </tbody>
+    </table>
+    <p>view를 수정하면 원본이 바뀐다. 의도하지 않은 별칭(aliasing)이 생기는 것이 numpy의 대표적인 버그 원인이다. 공유 여부는 <code>np.shares_memory(a, b)</code>로 확인한다.</p>
+    <p class="note">정수 배열 인덱싱은 고른 행이 우연히 일정한 간격이어도 항상 복사한다. <code>a[[0, 2]]</code>와 달리 <code>a[::2]</code>는 같은 행을 view로 돌려준다.</p>
+    <h3>연속성(contiguity)</h3>
+    <p>C 순서(row-major)로 빈틈없이 놓인 배열이 <code>C_CONTIGUOUS</code>다. 전치한 배열은 strides가 뒤바뀌어 C 연속이 아니고, 이 경우 열 방향으로 읽으면 캐시 미스가 늘어난다. 행렬 순회 순서가 성능을 바꾸는 C++ 경험과 같다.</p>
+    <ul>
+      <li>비연속 배열은 OpenCV 그리기 함수나 C/C++ 확장에 넘길 때 오류가 나거나 내부에서 복사가 일어날 수 있다. 이럴 때 <code>np.ascontiguousarray(a)</code>로 연속 복사본을 만든다.</li>
+      <li>BGR→RGB 변환을 <code>img[:, :, ::-1]</code>로 하면 복사 없이 view가 되지만 strides의 마지막 값이 -1이 되어 비연속이다. Day 5에서 이 점을 다시 만난다.</li>
+      <li>이미지 <code>HWC</code>를 모델 입력 <code>CHW</code>로 바꾸는 <code>transpose(2, 0, 1)</code>도 view이므로, 모델에 넘기기 전에 <code>ascontiguousarray</code>를 하는 것이 안전한 습관이다.</li>
+    </ul>
+    <p class="note"><code>np.lib.stride_tricks.as_strided</code>는 strides를 직접 지정하게 해 주지만 범위 검사가 없다. 포인터 캐스트와 같으므로 쓰지 않는다. 슬라이딩 윈도우가 필요하면 안전한 <code>sliding_window_view</code>를 쓴다.</p>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>브로드캐스팅은 크기 1인 축의 stride를 0으로 두는 일이다</h2>
+    <p class="sub">shape이 다른 두 배열의 연산을 정의하는 규칙이다. 구현 관점에서는 늘어나는 축의 stride가 0이라 같은 요소를 계속 가리키므로 메모리 복사가 없다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">규칙 1</div><div class="what">오른쪽 정렬</div><div>두 shape을 오른쪽 끝에 맞춰 정렬하고, 부족한 앞쪽 축은 크기 1로 본다</div></div>
+      <div class="st"><div class="who">규칙 2</div><div class="what">같거나 1</div><div>각 축에서 크기가 같거나, 한쪽이 1이면 호환이다. 아니면 <code>ValueError</code>다</div></div>
+      <div class="st"><div class="who">규칙 3</div><div class="what">큰 쪽</div><div>결과 축 크기는 둘 중 큰 쪽이다</div></div>
+      <div class="st"><div class="who">구현</div><div class="what">stride 0</div><div>크기 1인 축은 인덱스가 늘어도 주소가 그대로다</div></div>
+    </div>
+    <p>다음 C++ 루프와 같다. <code>b</code>는 <code>i</code>가 바뀌어도 같은 위치를 읽는다.</p>
+    <p><code>for (i) for (j) out[i][j] = a[i][j] + b[j];</code></p>
+    <h3>자주 쓰는 두 형태</h3>
+    <ul>
+      <li><code>(480, 640, 3) - (3,)</code>은 오른쪽 정렬로 <code>(480, 640, 3)</code>과 <code>(1, 1, 3)</code>이 되어 채널마다 다른 값을 빼는 연산이 된다.</li>
+      <li><code>(N, 1, 2) - (1, M, 2)</code>는 <code>(N, M, 2)</code>가 되어 모든 쌍의 차이를 만든다. Day 23의 NMS에서 IoU를 반복문 없이 계산할 때 이 형태를 쓴다. 중간 결과는 실제로 <code>(N, M, 2)</code> 크기의 메모리를 쓰므로, N과 M이 크면 메모리가 늘어난다는 점은 기억해 둔다.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>디렉터리 준비</h3>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day03
+python -c "import numpy; print(numpy.__version__)"</code></pre></div></li>
+      <li><h3>예제 코드</h3>
+        <p><code>labs/day03/ndarray_layout.py</code>를 만든다. 메모리 배치, dtype, view와 copy, 브로드캐스팅을 함수 네 개로 나눠 확인한다.</p>
+        <div class="code"><span class="file">labs/day03/ndarray_layout.py</span><pre><code>"""Day 3: ndarray의 dtype, shape, strides와 브로드캐스팅."""
+import numpy as np
+
+
+def describe(name: str, a: np.ndarray) -&gt; None:
+    print(f"{name:10} shape={a.shape} dtype={a.dtype} itemsize={a.itemsize} "
+          f"strides={a.strides} nbytes={a.nbytes} "
+          f"C={a.flags['C_CONTIGUOUS']} F={a.flags['F_CONTIGUOUS']}")
+
+
+def demo_layout() -&gt; None:
+    print("\n== 1. 메모리 배치 ==")
+    img = np.zeros((480, 640, 3), dtype=np.uint8)
+    describe("img", img)
+    a = np.arange(12, dtype=np.int32).reshape(3, 4)
+    describe("a", a)
+    describe("a.T", a.T)
+    describe("a[:, ::2]", a[:, ::2])
+    describe("a[::-1]", a[::-1])
+    describe("fortran", np.asfortranarray(a))
+
+    # a[i, j]의 주소가 data + i*strides[0] + j*strides[1]인지 직접 확인한다.
+    base = a.ctypes.data
+    for i, j in [(0, 0), (1, 2), (2, 3)]:
+        offset = i * a.strides[0] + j * a.strides[1]
+        actual = a[i, j:j + 1].ctypes.data - base
+        print(f"a[{i},{j}] 계산한 오프셋={offset:3d}  실제={actual:3d}")
+
+    print("a.ravel('K')  :", a.ravel(order="K"))     # 메모리 순서 그대로
+    print("a.T.ravel('K'):", a.T.ravel(order="K"))   # 전치해도 메모리 순서는 같다
+    print("a.T.ravel('C'):", a.T.ravel(order="C"))   # 논리 순서(행 우선)로 읽으면 복사
+
+
+def demo_dtype() -&gt; None:
+    print("\n== 2. dtype ==")
+    print("기본 정수:", np.array([1, 2]).dtype, "| 기본 실수:", np.array([1.0]).dtype)
+    x = np.array([200], dtype=np.uint8)
+    print("uint8 200+100        =", (x + np.uint8(100))[0], "(감김)")
+    print("int16으로 넓힌 후    =", (x.astype(np.int16) + 100)[0])
+    print("clip 후 uint8        =", np.clip(x.astype(np.int16) + 100, 0, 255).astype(np.uint8)[0])
+    u = np.ones(1, dtype=np.uint8) + np.ones(1, dtype=np.int8)
+    print("uint8 배열 + int8 배열 -&gt;", u.dtype)
+    print("uint8 배열 * 0.5       -&gt;", (x * 0.5).dtype)
+    print("float32 0.1+0.2 =", np.float32(0.1) + np.float32(0.2),
+          "| float64 0.1+0.2 =", np.float64(0.1) + np.float64(0.2))
+    print("float32 eps =", np.finfo(np.float32).eps, "| uint8 max =", np.iinfo(np.uint8).max)
+
+
+def demo_view_copy() -&gt; None:
+    print("\n== 3. view와 copy ==")
+    a = np.arange(12).reshape(3, 4)
+    v = a[:, 1:3]
+    v[0, 0] = 100
+    print("슬라이스 수정이 원본에 보임:", a[0, 1] == 100, "| 메모리 공유:", np.shares_memory(a, v))
+    print("정수 배열 인덱싱 공유:", np.shares_memory(a, a[[0, 2]]))
+    print("불리언 마스크 공유   :", np.shares_memory(a, a[a &gt; 5]))
+    print("a.T 공유             :", np.shares_memory(a, a.T))
+    print("a.reshape(4,3) 공유  :", np.shares_memory(a, a.reshape(4, 3)))
+    print("a.T.reshape(12) 공유 :", np.shares_memory(a, a.T.reshape(12)))
+    b = a.copy()
+    b[0, 0] = -1
+    print("copy 후 원본 유지:", a[0, 0] != -1)
+
+
+def demo_broadcast() -&gt; None:
+    print("\n== 4. 브로드캐스팅 ==")
+    a = np.arange(6).reshape(2, 3)
+    print("(2,3)+(3,)  -&gt;", (a + np.array([10, 20, 30])).tolist())
+    print("(2,3)+(2,1) -&gt;", (a + np.array([[100], [200]])).tolist())
+    print("(4,1)+(3,)  -&gt;", (np.zeros((4, 1)) + np.zeros(3)).shape)
+    try:
+        np.zeros((2, 3)) + np.zeros(2)
+    except ValueError as e:
+        print("(2,3)+(2,)  실패:", e)
+
+    # 크기 1인 축의 stride가 0이 되는 모습
+    w = np.broadcast_to(np.array([1.0, 2.0, 3.0], dtype=np.float32), (480, 3))
+    print("broadcast_to strides:", w.strides, "(축 0이 0 -&gt; 같은 12바이트를 480번 읽는다)")
+
+    # 이미지 채널별 정규화 (ImageNet 평균·표준편차, RGB 순서 가정)
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    rng = np.random.default_rng(0)
+    img = rng.integers(0, 256, size=(480, 640, 3), dtype=np.uint8)
+    x = (img.astype(np.float32) / 255.0 - mean) / std
+    print("정규화:", x.shape, x.dtype, "채널별 평균:", x.mean(axis=(0, 1)).round(2))
+    chw = np.ascontiguousarray(x.transpose(2, 0, 1))
+    print("HWC-&gt;CHW:", chw.shape, "strides:", chw.strides)
+
+    # 모든 점 쌍의 거리: (5,1,2) - (1,5,2) -&gt; (5,5,2)
+    p = rng.random((5, 2))
+    d = np.sqrt(((p[:, None, :] - p[None, :, :]) ** 2).sum(axis=-1))
+    print("쌍별 거리 행렬:", d.shape, "| 대각선이 0:", np.allclose(np.diag(d), 0))
+
+
+if __name__ == "__main__":
+    demo_layout()
+    demo_dtype()
+    demo_view_copy()
+    demo_broadcast()</code></pre></div></li>
+      <li><h3>실행</h3>
+        <div class="code"><pre><code>python labs/day03/ndarray_layout.py</code></pre></div>
+        <div class="out">예상 출력(NumPy 2.x 기준, 숫자 표기와 공백은 조금 다를 수 있다)<pre><code>== 1. 메모리 배치 ==
+img        shape=(480, 640, 3) dtype=uint8 itemsize=1 strides=(1920, 3, 1) nbytes=921600 C=True F=False
+a          shape=(3, 4) dtype=int32 itemsize=4 strides=(16, 4) nbytes=48 C=True F=False
+a.T        shape=(4, 3) dtype=int32 itemsize=4 strides=(4, 16) nbytes=48 C=False F=True
+a[:, ::2]  shape=(3, 2) dtype=int32 itemsize=4 strides=(16, 8) nbytes=24 C=False F=False
+a[::-1]    shape=(3, 4) dtype=int32 itemsize=4 strides=(-16, 4) nbytes=48 C=False F=False
+fortran    shape=(3, 4) dtype=int32 itemsize=4 strides=(4, 12) nbytes=48 C=False F=True
+a[0,0] 계산한 오프셋=  0  실제=  0
+a[1,2] 계산한 오프셋= 24  실제= 24
+a[2,3] 계산한 오프셋= 44  실제= 44
+a.ravel('K')  : [ 0  1  2  3  4  5  6  7  8  9 10 11]
+a.T.ravel('K'): [ 0  1  2  3  4  5  6  7  8  9 10 11]
+a.T.ravel('C'): [ 0  4  8  1  5  9  2  6 10  3  7 11]
+
+== 2. dtype ==
+기본 정수: int64 | 기본 실수: float64
+uint8 200+100        = 44 (감김)
+int16으로 넓힌 후    = 300
+clip 후 uint8        = 255
+uint8 배열 + int8 배열 -&gt; int16
+uint8 배열 * 0.5       -&gt; float64
+float32 0.1+0.2 = 0.3 | float64 0.1+0.2 = 0.30000000000000004
+float32 eps = 1.1920929e-07 | uint8 max = 255
+
+== 3. view와 copy ==
+슬라이스 수정이 원본에 보임: True | 메모리 공유: True
+정수 배열 인덱싱 공유: False
+불리언 마스크 공유   : False
+a.T 공유             : True
+a.reshape(4,3) 공유  : True
+a.T.reshape(12) 공유 : False
+copy 후 원본 유지: True
+
+== 4. 브로드캐스팅 ==
+(2,3)+(3,)  -&gt; [[10, 21, 32], [13, 24, 35]]
+(2,3)+(2,1) -&gt; [[100, 101, 102], [203, 204, 205]]
+(4,1)+(3,)  -&gt; (4, 3)
+(2,3)+(2,)  실패: operands could not be broadcast together with shapes (2,3) (2,) 
+broadcast_to strides: (0, 4) (축 0이 0 -&gt; 같은 12바이트를 480번 읽는다)
+정규화: (480, 640, 3) float32 채널별 평균: [0.07 0.2  0.42]
+HWC-&gt;CHW: (3, 480, 640) strides: (1228800, 2560, 4)
+쌍별 거리 행렬: (5, 5) | 대각선이 0: True</code></pre></div>
+        <p>확인할 지점은 다음과 같다.</p>
+        <ul>
+          <li><code>a.T</code>의 strides가 <code>(16, 4)</code>에서 <code>(4, 16)</code>으로 바뀌었다. 데이터는 그대로이고, <code>a.T.ravel('K')</code>가 원래 메모리 순서를 그대로 내놓는 것이 그 증거다.</li>
+          <li><code>a[::-1]</code>의 stride가 음수다. data 포인터가 마지막 행으로 옮겨 가고 거꾸로 걷는다. 포인터를 뒤에서 앞으로 순회하는 것과 같다.</li>
+          <li>오프셋 계산식과 실제 주소 차이가 일치한다. <code>a[i, j]</code>는 곱셈 한두 번의 주소 계산일 뿐이다.</li>
+          <li><code>a.T.reshape(12)</code>만 복사가 된다(전치·reshape 계열 중에서). 전치된 배열의 논리 순서는 메모리 순서와 달라 한 줄의 stride로 표현할 수 없기 때문이다.</li>
+          <li>크기 1 축을 확장해도 <code>broadcast_to</code>의 strides 첫 값이 0이다. 480x3 <code>float32</code>(5,760바이트)를 만든 것이 아니라 12바이트를 반복해서 읽는다.</li>
+        </ul></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li>같은 파일에 새 함수를 만들어 <code>(480, 640, 3)</code> <code>uint8</code> 이미지 <code>img</code>에 대해 <code>rgb = img[:, :, ::-1]</code>의 shape, strides, <code>C_CONTIGUOUS</code>를 출력하고 <code>np.shares_memory(img, rgb)</code>를 확인한다. 이어서 <code>np.ascontiguousarray(rgb)</code>의 strides와 공유 여부를 출력해 어떻게 달라지는지 비교한다. Day 5에서 BGR→RGB를 다룰 때 이 결과를 쓴다.</li>
+        <li>박스 배열 <code>boxes = np.array([[10, 20, 110, 220], [300, 100, 400, 300]], dtype=np.float32)</code>(<code>x1, y1, x2, y2</code> 픽셀 좌표)를 이미지 크기 <code>W=640, H=480</code>으로 나눠 0~1 범위로 정규화한다. 반복문 없이 <code>np.array([W, H, W, H])</code> 하나로 나눠지는지 확인한다. 이어서 <code>(N, 4)</code>와 <code>(M, 4)</code> 박스 배열에서 모든 쌍의 교차 너비 <code>min(x2) - max(x1)</code>을 <code>(N, M)</code> 배열로 구하는 식을 <code>[:, None]</code>과 <code>[None, :]</code>로 써 본다. Day 23의 IoU 구현 준비다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. <code>float32</code> 배열의 shape이 <code>(100, 200, 3)</code>이고 C 순서로 연속일 때 strides는 얼마인가? 이 배열을 <code>transpose(2, 0, 1)</code>하면 shape과 strides는?</p>
+        <details><summary>답 보기</summary>원래 strides는 <code>(2400, 12, 4)</code>다. 마지막 축은 요소 1개(4바이트), 가운데 축은 3개x4 = 12바이트, 첫 축은 200x3x4 = 2,400바이트다. <code>transpose(2, 0, 1)</code>은 shape을 <code>(3, 100, 200)</code>으로, strides를 <code>(4, 2400, 12)</code>로 맞바꿀 뿐 데이터를 옮기지 않는다. 따라서 C 연속이 아니고, 모델 입력으로 넘기기 전에는 <code>np.ascontiguousarray</code>로 복사하는 것이 안전하다.</details></div>
+      <div class="q"><p>2. <code>a = np.arange(6).reshape(2, 3)</code>일 때 <code>a.T.reshape(6)</code>을 수정하면 <code>a</code>가 바뀌는가? 이유는?</p>
+        <details><summary>답 보기</summary>바뀌지 않는다. <code>a.T</code>는 strides가 기본 <code>int64</code>에서 <code>(8, 24)</code>(요소 단위로는 <code>(1, 3)</code>)라, 논리적 읽기 순서(0, 3, 1, 4, 2, 5)가 메모리 순서와 다르다. 이 순서를 하나의 stride로 표현할 수 없으므로 <code>reshape</code>는 복사본을 만든다. <code>a.reshape(6)</code>이나 <code>a.T.ravel(order='K')</code>처럼 메모리 순서와 일치하는 경우에만 view가 된다. 공유 여부는 <code>np.shares_memory</code>로 확인할 수 있다.</details></div>
+      <div class="q"><p>3. shape이 <code>(8, 1, 6, 1)</code>인 배열과 <code>(7, 1, 5)</code>인 배열을 더하면 결과 shape은? <code>(3,)</code>과 <code>(4,)</code>를 더하면 어떻게 되는가?</p>
+        <details><summary>답 보기</summary>오른쪽 끝에 맞춰 <code>(8, 1, 6, 1)</code>과 <code>(1, 7, 1, 5)</code>로 보고 축마다 큰 값을 취해 <code>(8, 7, 6, 5)</code>가 된다. <code>(3,)</code>과 <code>(4,)</code>는 마지막 축에서 3과 4가 같지도 않고 1도 아니므로 <code>ValueError</code>가 난다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://numpy.org/doc/stable/reference/arrays.ndarray.html">NumPy 배열 객체 내부 구조(메모리 레이아웃, strides)</a></li>
+      <li><a href="https://numpy.org/doc/stable/user/basics.broadcasting.html">NumPy 브로드캐스팅 공식 설명</a></li>
+      <li><a href="https://numpy.org/doc/stable/user/basics.copies.html">NumPy 복사와 view</a></li>
+    </ul>
+    <p class="license">라이선스: numpy는 BSD-3-Clause로 상용 사용이 가능하다. 오늘은 내려받는 데이터나 모델이 없다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 4. numpy 2: 인덱싱과 벡터화, 이미지는 배열: 반복문 없이 이미지를 연산하고 HWC·<code>uint8</code> 표현을 다룬다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+// off, st는 요소 단위. 화면에는 itemsize를 곱해 바이트로 보여 준다.
+const V={
+ a:{x:'a',sh:[3,4],off:0,st:[4,1],d:'기준이 되는 배열이다. 행 하나가 요소 4개라서 축 0의 stride는 요소 4개 크기, 축 1의 stride는 요소 1개 크기다.',c:'T a[3][4]',w:'논리 순서와 메모리 순서가 같다. 캐시에 가장 유리한 순회다.'},
+ t:{x:'a.T',sh:[4,3],off:0,st:[1,4],d:'shape과 strides의 두 항목을 맞바꿨다. 버퍼는 건드리지 않았다.',c:'같은 포인터를 a[j][i]로 읽는 것',w:'C 연속이 아니다. 행 우선으로 읽으면 메모리에서 요소 4개씩 건너뛴다.'},
+ s:{x:'a[:, ::2]',sh:[3,2],off:0,st:[4,2],d:'축 1의 stride가 두 배가 되고 크기가 절반이 됐다. 버퍼는 그대로다.',c:'for (j = 0; j < 4; j += 2)',w:'사이에 읽지 않는 칸이 있어 C 연속도 F 연속도 아니다.'},
+ r:{x:'a[::-1]',sh:[3,4],off:8,st:[-4,1],d:'data 포인터가 마지막 행으로 옮겨 가고 축 0의 stride가 음수가 됐다.',c:'포인터를 뒤에서 앞으로 순회하는 것',w:'img[:, :, ::-1]로 BGR→RGB를 할 때도 같은 일이 채널 축에서 일어난다.'},
+ re:{x:'a.reshape(4, 3)',sh:[4,3],off:0,st:[3,1],d:'같은 순서로 읽으면서 행의 길이만 바꿨다. 새 strides로 표현할 수 있어 view다.',c:'reinterpret_cast<T(*)[3]>(a)',w:'a.T와 shape은 같지만 strides와 내용은 다르다. 전치 대신 reshape을 쓰면 값이 섞인다.'},
+ b:{x:'np.broadcast_to(a[0], (3, 4))',sh:[3,4],off:0,st:[0,1],d:'shape (4,)인 첫 행을 (3, 4)로 늘렸다. 늘어난 축 0의 stride가 0이라 행이 바뀌어도 같은 네 칸을 읽는다.',c:'out[i][j] = b[j]처럼 i를 무시하는 것',w:'nbytes는 shape으로 계산한 값이다. 실제로 읽는 메모리는 요소 4개뿐이다. 결과는 읽기 전용이다.'},
+ f:{x:'a[[0, 2]]',sh:[2,4],off:0,st:[4,1],buf:[0,1,2,3,8,9,10,11],d:'정수 배열로 고른 행을 새 버퍼에 옮겨 담았다. 이 방식은 항상 복사한다.',c:'고른 행을 새 vector에 push_back하는 것',w:'결과를 수정해도 a는 바뀌지 않는다.'},
+ tr:{x:'a.T.reshape(12)',sh:[12],off:0,st:[1],buf:[0,4,8,1,5,9,2,6,10,3,7,11],d:'a.T의 논리 순서 0, 4, 8, 1, …은 원본 버퍼에서 간격이 일정하지 않다. 하나의 stride로 표현할 수 없어 새 버퍼에 복사했다.',c:'새 배열을 할당해 이중 루프로 옮기는 것',w:'reshape이 언제나 view라고 가정하면 틀린다. np.shares_memory로 확인한다.'}
+};
+const $=id=>document.getElementById(id);
+const svg=$('dia'),now=$('now'),det=$('det'),playBtn=$('play');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const tup=a=>'('+a.join(', ')+(a.length==1?',':'')+')';
+const CW=35,X0=10,CH=34,Y1=268,Y2=368;
+let v=V.a,is=4,pos=0,timer=null,order=[],cells=[],mems=[];
+
+function contiguous(sh,st,rev){
+  const ax=sh.map((_,k)=>k);
+  if(!rev)ax.reverse();
+  let want=1;
+  for(const k of ax){if(sh[k]!=1&&st[k]!=want)return false;want*=sh[k]}
+  return true;
+}
+const elem=ix=>v.off+ix.reduce((s,n,k)=>s+n*v.st[k],0);
+const strides=()=>v.st.map(s=>s*is);
+const pyBool=b=>b?'True':'False';
+
+function strip(y,vals,label,cls,used){
+  return `<text class="lb" x="${X0}" y="${y-(cls?22:32)}">${label}</text>`+vals.map((n,k)=>
+    `<g class="mem ${cls}${used.has(k)?'':' off'}" data-k="${k}"><rect x="${X0+k*CW}" y="${y}" width="${CW}" height="${CH}"/>`+
+    `<text class="vl" x="${X0+k*CW+CW/2}" y="${y+22}" text-anchor="middle">${n}</text></g>`+
+    `<text class="of" x="${X0+k*CW+CW/2}" y="${y+CH+14}" text-anchor="middle">${k*is}</text>`).join('');
+}
+function build(){
+  order=[];
+  if(v.sh.length==1)for(let i=0;i<v.sh[0];i++)order.push([i]);
+  else for(let i=0;i<v.sh[0];i++)for(let j=0;j<v.sh[1];j++)order.push([i,j]);
+  const one=v.sh.length==1,cw=one?CW:52,ch=44,gy=26;
+  const used=new Set(order.map(elem)),none=new Set();
+  const base=[...Array(12).keys()];
+  const tx=one?X0:236,ty=one?100:44;
+  const C=contiguous(v.sh,v.st,false),F=contiguous(v.sh,v.st,true);
+  const info=['shape   = '+tup(v.sh),'strides = '+tup(strides()),'nbytes  = '+order.length*is,'C='+pyBool(C)+' F='+pyBool(F),v.buf?'copy: 새 버퍼':'view: 원본 버퍼 공유'];
+  let h=`<text class="lb" x="${X0}" y="16">논리 배열 ${esc(v.x)}</text>`;
+  h+=order.map((ix,n)=>{
+    const r=one?0:ix[0],c=one?ix[0]:ix[1],x=X0+c*cw,y=gy+r*ch,e=elem(ix),val=v.buf?v.buf[e]:e;
+    return `<g class="cell" data-n="${n}" tabindex="0" role="button" aria-label="인덱스 ${ix.join(', ')}, 값 ${val}"><rect x="${x}" y="${y}" width="${cw}" height="${ch}"/>`+
+      `<text class="ix" x="${x+cw/2}" y="${y+15}" text-anchor="middle">[${ix.join(',')}]</text>`+
+      `<text class="vl" x="${x+cw/2}" y="${y+35}" text-anchor="middle">${val}</text></g>`;
+  }).join('');
+  h+=info.map((s,k)=>`<text class="info" xml:space="preserve" x="${tx}" y="${ty+k*23}">${esc(s)}</text>`).join('');
+  h+=strip(Y1,base,'원본 버퍼 (바이트 오프셋)','',v.buf?none:used);
+  if(v.buf)h+=strip(Y2,v.buf,'새로 할당한 버퍼','new',used);
+  const my=v.buf?Y2:Y1;
+  h+=`<text class="ptr" x="${X0+v.off*CW+CW/2}" y="${my+CH+29}" text-anchor="middle">▲ data</text>`;
+  h+='<path id="arc" d=""/><path id="ah" d=""/>';
+  svg.innerHTML=h;
+  cells=[...svg.querySelectorAll('.cell')];
+  mems=[...svg.querySelectorAll(v.buf?'.mem.new':'.mem')];
+}
+function show(n){
+  pos=Math.max(0,Math.min(order.length-1,n));
+  const ix=order[pos],e=elem(ix),st=strides(),my=v.buf?Y2:Y1;
+  cells.forEach((c,k)=>c.classList.toggle('on',k==pos));
+  mems.forEach((c,k)=>c.classList.toggle('on',k==e));
+  let jump='첫 요소';
+  if(pos>0){
+    const p=elem(order[pos-1]),x0=X0+p*CW+CW/2,x1=X0+e*CW+CW/2,hh=14+Math.abs(e-p)*3;
+    $('arc').setAttribute('d',`M${x0} ${my-1}Q${(x0+x1)/2} ${my-1-hh} ${x1} ${my-3}`);
+    $('ah').setAttribute('d',`M${x1-5} ${my-8}L${x1+5} ${my-8}L${x1} ${my}Z`);
+    const d=(e-p)*is;
+    jump='직전 요소에서 '+(d>0?'+':'')+d+'바이트';
+  }else{$('arc').setAttribute('d','');$('ah').setAttribute('d','')}
+  const val=v.buf?v.buf[e]:e;
+  const f=v.off*is+ix.map((n,k)=>` + ${n}*${st[k]<0?'('+st[k]+')':st[k]}`).join('')+' = '+e*is;
+  now.innerHTML=`<span>${pos+1}/${order.length}</span>`+esc(`[${ix.join(', ')}] = ${val} · 오프셋 ${e*is} · ${jump}`);
+  det.innerHTML=`<h2>${esc(v.x)}</h2><div class="mod"><code>${v.buf?'copy · shares_memory False':'view · shares_memory True'}</code></div><dl>`+
+    `<dt>달라진 것</dt><dd>${esc(v.d)}</dd>`+
+    `<dt>[${ix.join(', ')}]의 바이트 오프셋</dt><dd class="formula"><code>${esc(f)}</code><br>data 위치 + 인덱스*strides의 합${v.buf?' (새 버퍼 기준)':' (원본 버퍼 시작 기준)'}</dd>`+
+    `<dt>C++로 치면</dt><dd><code>${esc(v.c)}</code></dd>`+
+    `<dt>주의할 점</dt><dd class="hook">${esc(v.w)}</dd></dl>`;
+}
+function stop(){clearInterval(timer);timer=null;playBtn.textContent='재생'}
+function play(){
+  if(timer){stop();return}
+  if(pos>=order.length-1)show(0);
+  playBtn.textContent='멈춤';
+  timer=setInterval(()=>{if(pos>=order.length-1){stop();return}show(pos+1)},matchMedia('(prefers-reduced-motion: reduce)').matches?1400:800);
+}
+function press(box,b){box.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x==b))}
+$('views').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  press($('views'),b);stop();v=V[b.dataset.v];build();show(0);
+});
+$('types').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  press($('types'),b);stop();is=Number(b.dataset.s);build();show(pos);
+});
+playBtn.addEventListener('click',play);
+$('next').addEventListener('click',()=>{stop();show(pos+1)});
+$('prev').addEventListener('click',()=>{stop();show(pos-1)});
+svg.addEventListener('click',e=>{const c=e.target.closest('.cell');if(c){stop();show(Number(c.dataset.n))}});
+svg.addEventListener('keydown',e=>{
+  const c=e.target.closest('.cell');
+  if(c&&(e.key=='Enter'||e.key==' ')){e.preventDefault();stop();show(Number(c.dataset.n))}
+});
+addEventListener('keydown',e=>{
+  if(e.target.closest&&e.target.closest('.cell,button,a,summary'))return;
+  if(e.key=='ArrowRight'){stop();show(pos+1)}
+  if(e.key=='ArrowLeft'){stop();show(pos-1)}
+});
+build();
+show(6);
+}
+</script>
+</body>
+</html>

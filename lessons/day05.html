@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 5. OpenCV 1: 이미지 입출력과 기본 처리 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 픽셀 격자 두 장 */
+.ctl[hidden]{display:none}
+.figs{display:flex;flex-wrap:wrap;gap:14px 18px}
+.figs>div{flex:1 1 270px;max-width:460px}
+.figs .cap{margin:0 0 4px;font-size:14px;font-weight:600}
+.figs .cap code{font-size:13px}
+.px{cursor:pointer;stroke:var(--bg);stroke-width:.6}
+.px:focus-visible{outline:none;stroke:var(--ac);stroke-width:3}
+.ax{font-size:10px;fill:var(--mut)}
+.hl{fill:none;pointer-events:none}
+.hl.o{stroke:var(--bg);stroke-width:6}
+.hl.i{stroke:var(--ac);stroke-width:3}
+.sw{display:inline-block;width:1.1em;height:1.1em;border:1px solid var(--line);border-radius:3px;vertical-align:-.2em;margin-right:6px}
+.stage .now{min-height:4.8em}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 5 / 70 · 1주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 5 · OpenCV 1: 이미지 입출력과 기본 처리</p>
+  <h1>OpenCV는 같은 배열을 BGR로 읽고 (x, y)로 가리킨다</h1>
+  <p class="lead"><b>처리</b>를 고르고 보간 방식이나 슬라이더를 바꾸면 16x12 원본에서 출력 이미지가 다시 계산된다. 어느 쪽이든 칸을 누르면 그 출력 픽셀이 원본의 어느 픽셀에서 어떤 계산으로 나왔는지 보인다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li><code>cv2.imread</code>/<code>imwrite</code>로 이미지를 읽고 쓰며, PNG(무손실)와 JPEG(손실)의 차이와 읽기 실패 처리를 익힌다</li>
+      <li>OpenCV의 BGR 순서와 <code>(x, y)</code>·<code>(w, h)</code> 인자 순서를 numpy의 RGB·<code>[y, x]</code>와 구분하고, 리사이즈·색공간 변환(GRAY, HSV)을 쓴다</li>
+      <li>사각형·원·선·텍스트를 그려 탐지 결과 표시(박스 + 라벨)를 직접 만든다</li></ul></li>
+    <li><span class="lab">예상 시간</span>70분</li>
+    <li><span class="lab">준비물</span>없음. Day 1의 <code>.venv</code>에 설치한 opencv-python과 numpy를 쓴다. 내려받는 파일은 없고 Day 4처럼 합성 이미지를 만든다. 결과 파일은 합쳐서 1MB 미만이다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="ops" role="group" aria-label="처리">
+      <button data-v="size" aria-pressed="true">리사이즈</button>
+      <button data-v="chan" aria-pressed="false">채널 순서</button>
+      <button data-v="gray" aria-pressed="false">GRAY</button>
+      <button data-v="hsv" aria-pressed="false">HSV 마스크</button>
+    </div>
+    <div class="ctl" id="interp" data-for="size" role="group" aria-label="보간 방식">
+      <button data-v="NEAREST" aria-pressed="true">NEAREST</button>
+      <button data-v="LINEAR" aria-pressed="false">LINEAR</button>
+      <button data-v="AREA" aria-pressed="false">AREA</button>
+    </div>
+    <div class="ctl" id="ratio" data-for="size" role="group" aria-label="축소 배율">
+      <button data-v="2" aria-pressed="false">1/2로 축소</button>
+      <button data-v="4" aria-pressed="true">1/4로 축소</button>
+    </div>
+    <div class="ctl" id="order" data-for="chan" role="group" aria-label="imwrite에 넘기는 배열" hidden>
+      <button data-v="bgr" aria-pressed="false">BGR 배열을 저장</button>
+      <button data-v="rgb" aria-pressed="true">RGB 배열을 그대로 저장</button>
+    </div>
+    <div data-for="hsv" hidden>
+      <label class="slider"><span>H 시작 <output id="hloV">170</output></span><input type="range" id="hlo" min="0" max="179" value="170"></label>
+      <label class="slider"><span>H 끝 <output id="hhiV">10</output> (시작보다 작으면 0을 넘어가는 두 구간)</span><input type="range" id="hhi" min="0" max="179" value="10"></label>
+      <label class="slider"><span>S 하한 <output id="sloV">200</output></span><input type="range" id="slo" min="0" max="255" value="200"></label>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <div class="figs">
+        <div><p class="cap">원본 <code>src (12, 16, 3)</code></p><svg id="gs" viewBox="0 0 350 268" role="group" aria-label="원본 16x12 픽셀 격자"></svg></div>
+        <div><p class="cap">출력 <code id="oshape"></code></p><svg id="go" viewBox="0 0 350 268" role="group" aria-label="출력 픽셀 격자"></svg></div>
+      </div>
+      <figcaption>합성한 16x12 이미지다. 흰 사각형, 폭 1픽셀 초록 세로선(x=7), 두 가지 빨강으로 칠한 원이 있다. 축소한 출력은 칸을 키워 원본과 같은 크기로 그렸다. 값은 브라우저에서 계산하며, OpenCV는 고정소수점을 쓰므로 1 정도 다를 수 있다. 칸에 초점을 두고 화살표 키로도 옮길 수 있다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>OpenCV 이미지는 ndarray지만 순서 규칙 세 가지가 다르다</h2>
+    <p>Python의 OpenCV(<code>cv2</code>)는 이미지를 Day 4에서 본 <code>(H, W, C)</code> <code>uint8</code> ndarray로 주고받는다. C++의 <code>cv::Mat</code>이 파이썬에서는 ndarray로 보인다. 그래서 슬라이싱, 마스크, <code>astype</code>을 그대로 쓸 수 있다. 다만 다음 규칙이 다르다.</p>
+    <table>
+      <thead><tr><th>항목</th><th>numpy</th><th>OpenCV</th></tr></thead>
+      <tbody>
+        <tr><td>채널 순서</td><td>규칙 없음</td><td><code>imread</code>는 <b>BGR</b></td></tr>
+        <tr><td>위치 지정</td><td><code>img[y, x]</code></td><td>점은 <code>(x, y)</code></td></tr>
+        <tr><td>크기 지정</td><td><code>shape = (H, W)</code></td><td><code>resize</code> 인자는 <code>(w, h)</code></td></tr>
+      </tbody>
+    </table>
+    <p>BGR은 초기 카메라·Windows 비트맵 관례에서 왔다. 변환 없이 RGB 모델(대부분의 PyTorch 모델, PIL, matplotlib)에 넣으면 오류 없이 정확도만 떨어진다.</p>
+    <p class="note">규칙은 하나다. <b>OpenCV 함수에 넘기는 색 튜플과 배열은 BGR이다.</b> 모델 입력으로 바꾸는 시점에만 RGB로 바꾼다.</p>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>imread는 실패해도 예외를 던지지 않는다</h2>
+    <p class="sub">C의 <code>fopen</code> 반환값을 검사하듯 <code>is None</code>을 항상 확인한다. 확인하지 않으면 이후 <code>None.shape</code>처럼 엉뚱한 곳에서 터진다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">읽기</div><div class="what">cv2.imread(path)</div><div>기본값이 <code>IMREAD_COLOR</code>라 3채널 BGR <code>uint8</code>로 읽는다. <code>IMREAD_GRAYSCALE</code>은 <code>(H, W)</code>, <code>IMREAD_UNCHANGED</code>는 알파 채널까지(<code>(H, W, 4)</code> BGRA) 준다. 휴대폰 사진의 EXIF 회전은 기본으로 적용된다</div></div>
+      <div class="st"><div class="who">검사</div><div class="what">is None</div><div>경로가 틀리거나 파일이 깨지면 <code>None</code>을 돌려준다. 경고만 stderr에 나온다</div></div>
+      <div class="st"><div class="who">쓰기</div><div class="what">cv2.imwrite(path, img)</div><div>확장자로 형식을 정하고 성공 여부를 <code>bool</code>로 준다. 배열을 BGR로 해석해 저장하므로, RGB 배열을 그대로 저장하면 빨강과 파랑이 뒤바뀐다</div></div>
+      <div class="st"><div class="who">형식</div><div class="what">PNG · JPEG</div><div>PNG는 무손실, JPEG는 손실이다(품질 0~100, 기본 95). JPEG 재압축은 픽셀 값을 바꾼다. 모델 학습·평가용 이미지를 반복 저장할 때는 PNG가 안전하다</div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>축소는 어떤 픽셀을 버릴지, 색공간은 어떤 축으로 고를지 정한다</h2>
+    <h3>리사이즈와 보간</h3>
+    <p><code>cv2.resize(img, (w, h))</code>로 부른다. <code>shape</code>는 <code>(h, w, c)</code>로 나오므로 순서가 뒤집힌다. <code>cv2.resize(img, None, fx=0.5, fy=0.5)</code>로 배율을 줄 수도 있다. 보간(interpolation)은 새 픽셀 값을 원본에서 어떻게 정하느냐다.</p>
+    <table>
+      <thead><tr><th>플래그</th><th>새 픽셀 값</th><th>쓰는 곳</th></tr></thead>
+      <tbody>
+        <tr><td><code>INTER_NEAREST</code></td><td>가장 가까운 한 픽셀을 복사</td><td>빠르지만 계단이 생긴다</td></tr>
+        <tr><td><code>INTER_LINEAR</code></td><td>주변 4픽셀 가중 평균</td><td>기본값</td></tr>
+        <tr><td><code>INTER_CUBIC</code></td><td>주변 16픽셀</td><td>확대</td></tr>
+        <tr><td><code>INTER_AREA</code></td><td>원본 픽셀을 빠짐없이 평균</td><td><b>축소</b></td></tr>
+      </tbody>
+    </table>
+    <p>축소에 <code>INTER_AREA</code>를 쓰는 이유는 얇은 선이나 작은 물체가 빠지지 않기 때문이다. 신호처리의 앨리어싱(샘플링 간격보다 촘촘한 패턴이 왜곡되는 현상)과 같은 문제다. 1080p 프레임을 모델 입력 크기로 줄이는 일이 앞으로 매일 나온다.</p>
+    <h3>색공간</h3>
+    <div class="bufs">
+      <div><div class="big">GRAY</div><p>가중합 <code>0.299R + 0.587G + 0.114B</code>(Day 4). <code>cvtColor</code>는 같은 식을 정수 고정소수점으로 계산한다. 결과는 <code>(H, W)</code>다.</p></div>
+      <div><div class="big">HSV</div><p>색상(H), 채도(S), 명도(V)로 나눈다. OpenCV <code>uint8</code>에서 <b>H는 0~179</b>(각도/2), S·V는 0~255다. "빨강만 골라내기" 같은 색 조건은 RGB보다 HSV가 쉽다. 빨강은 색상환의 0° 근처라 H가 0 쪽과 179 쪽 양끝에 걸린다. 마스크 두 개를 합쳐야 한다.</p></div>
+      <div><div class="big">inRange</div><p><code>cv2.inRange(img, lo, hi)</code>는 범위 안이면 255, 밖이면 0인 <code>uint8</code> 마스크를 만든다. Day 4의 불리언 마스크와 같은 용도다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>그리기는 원본을 고치고, cv2.add는 255에서 멈춘다</h2>
+    <p><code>rectangle</code>, <code>circle</code>, <code>line</code>, <code>putText</code>는 <b>이미지를 제자리에서 수정</b>한다. 원본 보존이 필요하면 <code>.copy()</code>를 쓴다. 그리기 대상은 쓰기 가능한 연속 배열이어야 한다. Day 4의 <code>img[..., ::-1]</code>처럼 음수 stride인 view에 그리면 오류가 나므로 <code>cvtColor</code>나 <code>ascontiguousarray</code>로 만든 배열에 그린다.</p>
+    <ul>
+      <li><code>rectangle(img, (x1, y1), (x2, y2), color, thickness)</code>는 <b>양 끝점을 모두 포함</b>한다. 슬라이싱의 끝이 미포함인 것과 다르다. <code>thickness=-1</code>(<code>cv2.FILLED</code>)은 채운다.</li>
+      <li><code>putText</code>의 위치는 글자의 <b>왼쪽 아래</b>이고, 기본 Hershey 폰트는 영문·숫자만 그린다(한글은 <code>?</code>로 나온다). 라벨 배경 크기는 <code>cv2.getTextSize</code>로 구한다. 한글이 필요하면 이후에 PIL로 그린다.</li>
+      <li><code>cv2.LINE_AA</code>는 안티앨리어싱이다. 선이 매끈해지는 대신 약간 느리다.</li>
+    </ul>
+    <h3>uint8 덧셈: 255 + 50</h3>
+    <div class="cmp">
+      <div><h3>numpy: 49</h3><p>Day 4에서 본 대로 <code>uint8</code> 덧셈은 감긴다. 305에서 256을 뺀 값이 남아 흰 픽셀이 어두워진다.</p></div>
+      <div><h3>cv2.add: 255</h3><p><code>cv2.add</code>, <code>cv2.subtract</code>는 처음부터 0~255로 포화시킨다. 넓은 타입으로 올리고 <code>np.clip</code>을 거치는 과정이 필요 없다.</p></div>
+    </div>
+    <p class="note">주의할 점은 <code>cv2.add(img, 50)</code>처럼 파이썬 스칼라를 주면 첫 번째 채널에만 더해진다는 것이다. 같은 크기의 배열을 만들어 넘기는 편이 안전하다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>준비</h3>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day05
+python -c "import cv2; print(cv2.__version__)"</code></pre></div></li>
+      <li><h3>예제 코드</h3>
+        <p><code>labs/day05/opencv_basics.py</code>를 만든다. Day 4의 합성 이미지를 다시 만들어 PNG로 저장한 뒤 OpenCV로 읽는다.</p>
+        <div class="code"><span class="file">labs/day05/opencv_basics.py</span><pre><code>"""Day 5: OpenCV 이미지 입출력과 기본 처리."""
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+OUT = Path("data/day05")
+H, W = 480, 640
+GRAY_BGR = np.array([0.114, 0.587, 0.299], dtype=np.float32)  # BGR 순서 가중치
+
+
+def make_sample() -&gt; np.ndarray:
+    """Day 4와 같은 합성 이미지. RGB 순서."""
+    y, x = np.mgrid[0:H, 0:W]
+    img = np.empty((H, W, 3), dtype=np.uint8)
+    img[..., 0] = x * 255 // (W - 1)
+    img[..., 1] = y * 255 // (H - 1)
+    img[..., 2] = 128
+    img[100:200, 150:350] = (255, 255, 255)
+    img[(x - 480) ** 2 + (y - 300) ** 2 &lt; 60 ** 2] = (255, 0, 0)   # RGB 빨강
+    return img
+
+
+def demo_io(rgb: np.ndarray) -&gt; np.ndarray:
+    print("\n== 1. 입출력 ==")
+    OUT.mkdir(parents=True, exist_ok=True)
+    sample = OUT / "sample.png"
+    assert cv2.imwrite(str(sample), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    bgr = cv2.imread(str(sample))                   # 기본: IMREAD_COLOR (BGR)
+    if bgr is None:
+        raise FileNotFoundError(sample)
+    print("imread       :", bgr.shape, bgr.dtype, "| [300,480] =", bgr[300, 480])
+    gray = cv2.imread(str(sample), cv2.IMREAD_GRAYSCALE)
+    print("GRAYSCALE    :", gray.shape, gray.dtype)
+    print("없는 파일    :", cv2.imread(str(OUT / "nope.png")))
+    for q in (95, 30):
+        p = OUT / f"sample_q{q}.jpg"
+        cv2.imwrite(str(p), bgr, [cv2.IMWRITE_JPEG_QUALITY, q])
+        back = cv2.imread(str(p))
+        err = np.abs(back.astype(np.int16) - bgr.astype(np.int16)).mean()
+        print(f"JPEG q={q:&lt;3}  : {p.stat().st_size:&gt;7,} B | 평균 오차 {err:.2f}")
+    print(f"PNG          : {sample.stat().st_size:&gt;7,} B | 무손실")
+    return bgr
+
+
+def demo_channels(bgr: np.ndarray, rgb: np.ndarray) -&gt; None:
+    print("\n== 2. BGR와 RGB ==")
+    print("읽은 BGR == RGB[..., ::-1] :", np.array_equal(bgr, rgb[..., ::-1]))
+    conv = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    print("cvtColor == 슬라이싱 반전  :", np.array_equal(conv, bgr[..., ::-1]))
+    print("연속 배열 여부:", conv.flags["C_CONTIGUOUS"], "(cvtColor) /",
+          bgr[..., ::-1].flags["C_CONTIGUOUS"], "(반전 view)")
+    print("원 중심 BGR", bgr[300, 480], "-&gt; RGB", conv[300, 480])
+    try:
+        cv2.rectangle(bgr[..., ::-1], (0, 0), (10, 10), (0, 255, 0), 2)
+        print("반전 view에 그리기: 오류 없음")
+    except cv2.error:
+        print("반전 view에 그리기: cv2.error")
+    cv2.imwrite(str(OUT / "wrong_channels.png"), rgb)   # RGB를 그대로 저장: 색이 뒤바뀐다
+
+
+def resize_max_side(img: np.ndarray, max_side: int) -&gt; np.ndarray:
+    """긴 변을 max_side에 맞추고 종횡비를 유지한다."""
+    h, w = img.shape[:2]
+    s = max_side / max(h, w)
+    flag = cv2.INTER_AREA if s &lt; 1 else cv2.INTER_LINEAR
+    return cv2.resize(img, (round(w * s), round(h * s)), interpolation=flag)
+
+
+def demo_resize(bgr: np.ndarray) -&gt; None:
+    print("\n== 3. 리사이즈 ==")
+    h, w = bgr.shape[:2]
+    half = cv2.resize(bgr, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    print("dsize=(w,h)   :", half.shape, "&lt;- shape은 (h,w,c)")
+    scaled = cv2.resize(bgr, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    print("fx=fy=0.5     :", scaled.shape, "| 같음:", np.array_equal(half, scaled))
+    print("(h,w)로 넘기면:", cv2.resize(bgr, (h // 2, w // 2)).shape)
+    print("긴 변 320     :", resize_max_side(bgr, 320).shape)
+
+    yy, xx = np.indices((64, 64))
+    checker = ((yy + xx) % 2 * 255).astype(np.uint8)     # 1픽셀 체스판
+    for name, flag in [("NEAREST", cv2.INTER_NEAREST), ("LINEAR", cv2.INTER_LINEAR),
+                       ("AREA", cv2.INTER_AREA)]:
+        small = cv2.resize(checker, (16, 16), interpolation=flag)
+        print(f"체스판 {name:&lt;8} 평균 {small.mean():6.1f} | 고유값 {np.unique(small)}")
+
+
+def demo_color(bgr: np.ndarray) -&gt; tuple[int, int, int, int]:
+    print("\n== 4. 색공간 ==")
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    manual = np.rint(bgr.astype(np.float32) @ GRAY_BGR).astype(np.uint8)
+    diff = np.abs(gray.astype(np.int16) - manual.astype(np.int16)).max()
+    print("GRAY         :", gray.shape, gray.dtype, "| Day 4 방식과 최대 차이:", diff)
+    px = np.array([[[255, 0, 0], [0, 255, 0], [0, 0, 255]]], dtype=np.uint8)  # 파랑, 초록, 빨강(BGR)
+    print("HSV(B,G,R)   :", cv2.cvtColor(px, cv2.COLOR_BGR2HSV)[0].tolist())
+
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    lo = cv2.inRange(hsv, (0, 200, 100), (10, 255, 255))      # 빨강은 H가 양끝에 걸친다
+    hi = cv2.inRange(hsv, (170, 200, 100), (180, 255, 255))
+    mask = cv2.bitwise_or(lo, hi)
+    direct = (bgr == (0, 0, 255)).all(axis=-1)
+    print("mask         :", mask.shape, mask.dtype, np.unique(mask))
+    print("빨강 픽셀    :", np.count_nonzero(mask), "| 직접 비교와 일치:", np.array_equal(mask &gt; 0, direct))
+    x, y, w, h = cv2.boundingRect(mask)
+    print(f"boundingRect : x={x} y={y} w={w} h={h}")
+    return x, y, x + w, y + h
+
+
+def demo_draw(bgr: np.ndarray, box: tuple[int, int, int, int]) -&gt; None:
+    print("\n== 5. 그리기 ==")
+    canvas = bgr.copy()                              # 원본은 보존
+    x1, y1, x2, y2 = box
+    green = (0, 255, 0)                              # BGR
+    cv2.rectangle(canvas, (x1, y1), (x2 - 1, y2 - 1), green, 2)   # 끝점 포함이라 -1
+    cv2.rectangle(canvas, (150, 100), (349, 199), (255, 0, 0), 2) # 흰 사각형: BGR 파랑
+
+    label = "red circle 0.98"
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), base = cv2.getTextSize(label, font, 0.6, 1)
+    top = max(y1 - th - base - 4, 0)
+    cv2.rectangle(canvas, (x1, top), (x1 + tw + 4, y1), green, cv2.FILLED)
+    cv2.putText(canvas, label, (x1 + 2, y1 - base - 2), font, 0.6, (0, 0, 0), 1, cv2.LINE_AA)
+
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    cv2.line(canvas, (cx - 15, cy), (cx + 15, cy), (0, 255, 255), 1, cv2.LINE_AA)
+    cv2.line(canvas, (cx, cy - 15), (cx, cy + 15), (0, 255, 255), 1, cv2.LINE_AA)
+    cv2.circle(canvas, (cx, cy), 4, (0, 255, 255), cv2.FILLED)
+
+    print("원본과 메모리 공유:", np.shares_memory(canvas, bgr), "| 원본 변경됨:", not np.array_equal(canvas, bgr))
+    cv2.imwrite(str(OUT / "annotated.png"), canvas)
+    print(f"저장: {OUT}/annotated.png")
+
+
+def demo_saturate(bgr: np.ndarray) -&gt; None:
+    print("\n== 6. 포화 연산 ==")
+    wrap = bgr + 50                                           # numpy: 감긴다
+    sat = cv2.add(bgr, np.full_like(bgr, 50))                 # OpenCV: 포화
+    ref = np.clip(bgr.astype(np.int16) + 50, 0, 255).astype(np.uint8)
+    print("흰 픽셀 255+50: numpy", wrap[150, 200], "| cv2.add", sat[150, 200])
+    print("cv2.add == clip 방식:", np.array_equal(sat, ref))
+
+
+def preprocess(bgr: np.ndarray, size: int = 224) -&gt; np.ndarray:
+    """BGR uint8 -&gt; 모델 입력 (1, 3, size, size) float32, 0~1. 종횡비는 무시한다."""
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_LINEAR)
+    x = rgb.astype(np.float32) / 255.0
+    return np.ascontiguousarray(x.transpose(2, 0, 1))[None]
+
+
+if __name__ == "__main__":
+    rgb_img = make_sample()
+    bgr_img = demo_io(rgb_img)
+    demo_channels(bgr_img, rgb_img)
+    demo_resize(bgr_img)
+    box = demo_color(bgr_img)
+    demo_draw(bgr_img, box)
+    demo_saturate(bgr_img)
+    x = preprocess(bgr_img)
+    print("\n== 7. 전처리 ==")
+    print("preprocess   :", x.shape, x.dtype, f"범위 {x.min():.1f}~{x.max():.1f}")</code></pre></div></li>
+      <li><h3>실행</h3>
+        <div class="code"><pre><code>python labs/day05/opencv_basics.py
+open data/day05/annotated.png data/day05/wrong_channels.png</code></pre></div>
+        <div class="out">예상 출력(크기·오차 숫자는 환경마다 다르다)<pre><code>== 1. 입출력 ==
+imread       : (480, 640, 3) uint8 | [300,480] = [  0   0 255]
+GRAYSCALE    : (480, 640) uint8
+없는 파일    : None          (위쪽에 can't open/read file 경고가 stderr로 나올 수 있다)
+JPEG q=95    : (수 KB~수십 KB) | 평균 오차 작음
+JPEG q=30    : q=95보다 작은 용량 | 평균 오차 q=95보다 큼
+PNG          : (수 KB~수십 KB) | 무손실
+
+== 2. BGR와 RGB ==
+읽은 BGR == RGB[..., ::-1] : True
+cvtColor == 슬라이싱 반전  : True
+연속 배열 여부: True (cvtColor) / False (반전 view)
+원 중심 BGR [  0   0 255] -&gt; RGB [255   0   0]
+반전 view에 그리기: cv2.error
+
+== 3. 리사이즈 ==
+dsize=(w,h)   : (240, 320, 3) &lt;- shape은 (h,w,c)
+fx=fy=0.5     : (240, 320, 3) | 같음: True
+(h,w)로 넘기면: (320, 240, 3)
+긴 변 320     : (240, 320, 3)
+체스판 NEAREST  평균    0.0 | 고유값 [0]
+체스판 LINEAR   평균  127 근처 | 고유값 127 또는 128
+체스판 AREA     평균  127 근처 | 고유값 127 또는 128
+
+== 4. 색공간 ==
+GRAY         : (480, 640) uint8 | Day 4 방식과 최대 차이: 0 또는 1
+HSV(B,G,R)   : [[120, 255, 255], [60, 255, 255], [0, 255, 255]]
+mask         : (480, 640) uint8 [  0 255]
+빨강 픽셀    : 약 11,300 | 직접 비교와 일치: True
+boundingRect : x=421 y=241 w=119 h=119
+
+== 5. 그리기 ==
+원본과 메모리 공유: False | 원본 변경됨: True
+저장: data/day05/annotated.png
+
+== 6. 포화 연산 ==
+흰 픽셀 255+50: numpy [49 49 49] | cv2.add [255 255 255]
+cv2.add == clip 방식: True
+
+== 7. 전처리 ==
+preprocess   : (1, 3, 224, 224) float32 범위 0.0~1.0</code></pre></div>
+        <p>확인할 지점은 다음과 같다.</p>
+        <ul>
+          <li><code>boundingRect</code>의 <code>(421, 241, 119, 119)</code>는 Day 4에서 <code>np.where</code>로 구한 박스(<code>x</code> 421~539, <code>y</code> 241~359)와 같다. <code>(x, y, w, h)</code> 형식이고, 끝점은 <code>x + w</code>로 미포함이라 그릴 때 <code>- 1</code>을 했다.</li>
+          <li>체스판 실험에서 <code>NEAREST</code>는 4픽셀 간격으로 한 점씩만 집어 전부 0이 되고, <code>AREA</code>는 평균이 유지된다. 원본의 평균 밝기를 잃지 않는다는 뜻이다.</li>
+          <li>"원본 변경됨: True"는 그림을 그린 <code>canvas</code>가 <code>bgr</code>과 달라졌다는 뜻이다. 복사본에 그렸으므로 <code>bgr</code> 자체는 그대로다.</li>
+          <li><code>wrong_channels.png</code>는 RGB 배열을 그대로 <code>imwrite</code>해서 빨간 원이 파랗게 보인다. 같은 버그를 모델 입력에서 내면 화면에는 안 보이고 정확도만 떨어진다.</li>
+          <li><code>annotated.png</code>에서 라벨 배경은 박스 위쪽에 붙고, 라벨 글자는 검정이다. 탐지 모델 후처리(Day 26)에서 이 패턴을 그대로 쓴다.</li>
+        </ul></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><b>흰 사각형 찾기.</b> <code>cv2.inRange(hsv, (0, 0, 200), (180, 30, 255))</code>로 채도가 낮고 밝은 영역을 마스크로 만들고 <code>boundingRect</code>를 구한다. 합성 이미지의 흰 사각형 <code>img[100:200, 150:350]</code>과 같은 <code>(150, 100, 200, 100)</code>이 나와야 한다. <code>V</code> 하한을 100으로 낮추면 결과가 어떻게 바뀌는지 적는다.</li>
+        <li><b><code>draw_box</code> 함수.</b> <code>draw_box(img, box, label, color)</code> 함수를 만들어 빨간 원과 흰 사각형 두 개를 한 번에 표시한다. 박스가 이미지 위쪽 끝(<code>y1 &lt; 라벨 높이</code>)에 붙어도 라벨이 잘리지 않게 처리하고, 결과를 <code>data/day05/annotated2.png</code>로 저장한다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. <code>(720, 1280, 3)</code> 이미지를 가로 640, 세로 360으로 줄이는 <code>cv2.resize</code> 호출을 쓰고, 결과 <code>shape</code>을 답하라.</p>
+        <details><summary>답 보기</summary><code>cv2.resize(img, (640, 360), interpolation=cv2.INTER_AREA)</code>이고, <code>shape</code>은 <code>(360, 640, 3)</code>이다. 크기 인자는 <code>(w, h)</code>, <code>shape</code>은 <code>(h, w, c)</code>다. 축소이므로 <code>INTER_AREA</code>를 쓴다.</details></div>
+      <div class="q"><p>2. <code>imread</code>로 읽은 배열에 <code>cv2.circle(img, (100, 100), 5, (255, 0, 0), -1)</code>을 호출하면 무슨 색 원이 그려지는가? 같은 이미지에 빨간 원을 그리려면 색 튜플을 어떻게 바꾸는가? 모델용으로 RGB로 바꾼 배열에 그린 뒤 <code>imwrite</code>하면 어떻게 되는가?</p>
+        <details><summary>답 보기</summary>BGR 배열이므로 <code>(255, 0, 0)</code>은 파랑이다. 빨강은 <code>(0, 0, 255)</code>다. RGB 배열에 <code>(255, 0, 0)</code>으로 그리고 <code>imwrite</code>하면, <code>imwrite</code>가 배열을 BGR로 해석하므로 파랑으로 저장된다. 그림은 <code>imread</code>로 읽은 BGR 배열(또는 그 복사본)에 그리고, RGB 변환은 모델에 넣기 직전에만 한다.</details></div>
+      <div class="q"><p>3. 1080p 프레임을 작은 모델 입력으로 줄이는데 <code>INTER_NEAREST</code>를 쓰면 어떤 문제가 생길 수 있는가? 대신 무엇을 쓰는가?</p>
+        <details><summary>답 보기</summary>간격마다 한 픽셀만 복사하므로 1~2픽셀 두께의 선이나 작은 물체가 통째로 빠지거나 끊겨 앨리어싱이 생긴다. 모델이 보는 입력이 원본과 달라져 작은 객체 탐지 성능이 떨어진다. 축소에는 <code>INTER_AREA</code>(또는 품질과 속도 타협으로 <code>INTER_LINEAR</code>)를 쓴다. 확대에는 <code>INTER_LINEAR</code>나 <code>INTER_CUBIC</code>이 일반적이다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.opencv.org/4.x/df/d9d/tutorial_py_colorspaces.html">OpenCV 튜토리얼: 색공간 변환과 inRange(HSV 범위 설명 포함)</a></li>
+      <li><a href="https://docs.opencv.org/4.13.0/d3/d96/tutorial_basic_geometric_drawing.html">OpenCV 튜토리얼: 기본 그리기(line, rectangle, circle)</a></li>
+      <li><a href="https://docs.opencv.org/4.13.0/d8/d6a/group__imgcodecs__flags.html">OpenCV 레퍼런스: 이미지 읽기·쓰기 플래그(IMREAD_*, IMWRITE_*)</a></li>
+    </ul>
+    <p class="license">라이선스: OpenCV는 Apache-2.0(4.5 이후)이라 상용 가능하다. numpy는 BSD-3-Clause로 역시 상용 가능하다. 실습 이미지는 코드로 만든 합성 이미지다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 6. OpenCV 2: 웹캠 캡처 루프와 FPS 측정. <code>cv2.VideoCapture</code>로 프레임을 읽는 루프 구조와 처리 시간을 재는 습관을 다룬다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const W=16,H=12,C=20,OX=24,OY=22,LINE=7;
+const $=id=>document.getElementById(id);
+const inDisc=(x,y)=>(x-12)**2+(y-8)**2<=7;
+// 원본 이미지. 픽셀은 OpenCV처럼 [B, G, R] 순서로 둔다.
+const src=Array.from({length:H},(_,y)=>Array.from({length:W},(_,x)=>{
+  let c=[150,70+y*7,40+x*5];
+  if(x===LINE)c=[80,220,30];
+  if(x>=1&&x<=5&&y>=1&&y<=3)c=[245,245,245];
+  if(inDisc(x,y))c=x<12?[60,20,220]:[20,45,225];
+  return c;
+}));
+const st={op:'size',interp:'NEAREST',n:4,order:'rgb',hlo:170,hhi:10,slo:200,x:LINE,y:5};
+const VMIN=100;
+const fmt=a=>'['+a.join(', ')+']';
+const css=([b,g,r])=>`rgb(${r},${g},${b})`;
+const scale=()=>st.op==='size'?st.n:1;
+
+function toHsv([b,g,r]){
+  const v=Math.max(b,g,r),d=v-Math.min(b,g,r);
+  if(d===0)return [0,0,v];
+  let h=v===r?60*(g-b)/d:v===g?120+60*(b-r)/d:240+60*(r-g)/d;
+  if(h<0)h+=360;
+  return [Math.round(h/2)%180,Math.round(255*d/v),v];
+}
+// 출력 픽셀 하나가 읽는 원본 영역: 시작 좌표와 한 변 길이
+function area(ox,oy){
+  const n=scale();
+  if(n===1)return {x:ox,y:oy,k:1};
+  if(st.interp==='NEAREST')return {x:ox*n,y:oy*n,k:1};
+  if(st.interp==='LINEAR')return {x:ox*n+n/2-1,y:oy*n+n/2-1,k:2};
+  return {x:ox*n,y:oy*n,k:n};
+}
+function compute(ox,oy){
+  const a=area(ox,oy),p=src[a.y][a.x];
+  if(st.op==='size'){
+    const s=[0,0,0];
+    for(let j=0;j<a.k;j++)for(let i=0;i<a.k;i++)src[a.y+j][a.x+i].forEach((v,c)=>{s[c]+=v});
+    const v=s.map(t=>Math.round(t/(a.k*a.k)));
+    return {a,v,color:css(v)};
+  }
+  if(st.op==='chan'){
+    const v=st.order==='bgr'?p:[p[2],p[1],p[0]];
+    return {a,p,v,color:css(v)};
+  }
+  if(st.op==='gray'){
+    const v=Math.round(.114*p[0]+.587*p[1]+.299*p[2]);
+    return {a,p,v,color:css([v,v,v])};
+  }
+  const hsv=toHsv(p),[h,s,val]=hsv;
+  const okH=st.hlo<=st.hhi?h>=st.hlo&&h<=st.hhi:h>=st.hlo||h<=st.hhi;
+  const okS=s>=st.slo,okV=val>=VMIN,v=okH&&okS&&okV?255:0;
+  return {a,p,v,hsv,okH,okS,okV,color:css([v,v,v])};
+}
+function grid(svg,cols,rows,cell,colorAt,name){
+  let h='';
+  for(let x=0;x<cols;x++)h+=`<text class="ax" x="${OX+(x+.5)*cell}" y="15" text-anchor="middle">${x}</text>`;
+  for(let y=0;y<rows;y++)h+=`<text class="ax" x="${OX-5}" y="${OY+(y+.5)*cell+3.5}" text-anchor="end">${y}</text>`;
+  h+=`<text class="ax" x="2" y="15">y\\x</text>`;
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)
+    h+=`<rect class="px" data-x="${x}" data-y="${y}" x="${OX+x*cell}" y="${OY+y*cell}" width="${cell}" height="${cell}" style="fill:${colorAt(x,y)}" tabindex="-1" role="button" aria-label="${name} y ${y}, x ${x}"/>`;
+  svg.innerHTML=h+'<rect class="hl o"/><rect class="hl i"/>';
+}
+function mark(svg,x,y,w){
+  svg.querySelectorAll('.hl').forEach(r=>{
+    r.setAttribute('x',OX+x);r.setAttribute('y',OY+y);r.setAttribute('width',w);r.setAttribute('height',w);
+  });
+}
+function roving(svg,x,y,focus){
+  svg.querySelectorAll('.px[tabindex="0"]').forEach(r=>r.setAttribute('tabindex','-1'));
+  const t=svg.querySelector(`.px[data-x="${x}"][data-y="${y}"]`);
+  t.setAttribute('tabindex','0');
+  if(focus)t.focus();
+}
+const gs=$('gs'),go=$('go');
+grid(gs,W,H,C,(x,y)=>css(src[y][x]),'원본');
+
+function callText(){
+  if(st.op==='size')return `cv2.resize(src, (${W/st.n}, ${H/st.n}), interpolation=cv2.INTER_${st.interp})`;
+  if(st.op==='chan')return st.order==='bgr'?'cv2.imwrite("a.png", bgr)':'cv2.imwrite("a.png", rgb)';
+  if(st.op==='gray')return 'cv2.cvtColor(src, cv2.COLOR_BGR2GRAY)';
+  const one=(a,b)=>`cv2.inRange(hsv, (${a}, ${st.slo}, ${VMIN}), (${b}, 255, 255))`;
+  return st.hlo<=st.hhi?one(st.hlo,st.hhi):`cv2.bitwise_or(${one(0,st.hhi)}, ${one(st.hlo,179)})`;
+}
+function detail(ox,oy){
+  const r=compute(ox,oy),a=r.a,k=a.k;
+  const read=k===1?`src[${a.y}, ${a.x}] 한 픽셀`:`src[${a.y}:${a.y+k}, ${a.x}:${a.x+k}] ${k*k}픽셀`;
+  let calc,hook;
+  if(st.op==='size'){
+    const n=st.n;
+    calc=k===1?`원본 값 ${fmt(src[a.y][a.x])}을 그대로 복사한다. ${n}x${n} 구역의 나머지 ${n*n-1}픽셀은 읽지 않는다.`
+      :st.interp==='LINEAR'?'출력 픽셀 중심에 가까운 4픽셀을 1/4씩 섞는다.'+(n===4?' 4x4 구역의 바깥쪽 12픽셀은 읽지 않는다.':'')
+      :`${n}x${n} 구역 전체를 1/${n*n}씩 평균한다. 버리는 픽셀이 없다.`;
+    hook=n===2&&k===2?'1/2 축소에서는 LINEAR와 AREA가 같은 2x2를 읽어 결과가 같다. 1/4로 바꾸면 갈라진다.'
+      :st.interp==='AREA'?'얇은 선은 옅어지지만 사라지지는 않는다.':'읽지 않는 픽셀에 얇은 선이 있으면 출력에 흔적이 남지 않는다.';
+  }else if(st.op==='chan'){
+    calc=`넘긴 배열의 바이트 ${fmt(r.v)}을 imwrite는 B=${r.v[0]}, G=${r.v[1]}, R=${r.v[2]}로 읽는다.`;
+    hook=st.order==='bgr'?'배열 순서와 해석이 일치해 원본 색이 나온다.':'빨강과 파랑이 바뀌었는데 오류는 나지 않는다. 흰색처럼 세 값이 같은 픽셀은 티도 나지 않는다.';
+  }else if(st.op==='gray'){
+    const p=r.p;
+    calc=`0.114 x ${p[0]} + 0.587 x ${p[1]} + 0.299 x ${p[2]} = ${(.114*p[0]+.587*p[1]+.299*p[2]).toFixed(1)}`;
+    hook='배열이 BGR이므로 가중치도 B, G, R 순서로 곱한다. 채널 축이 없어져 shape은 (H, W)가 된다.';
+  }else{
+    const t=b=>b?'통과':'탈락';
+    calc=`BGR ${fmt(r.p)} → HSV ${fmt(r.hsv)}. H ${t(r.okH)}, S ${t(r.okS)}, V(${VMIN} 이상) ${t(r.okV)}`;
+    hook='원의 왼쪽은 H 174, 오른쪽은 H 4다. 한 구간으로는 둘을 함께 고를 수 없다. 흰색은 H가 0이라 S 하한이 걸러 낸다.';
+  }
+  const val=Array.isArray(r.v)?fmt(r.v):r.v;
+  $('det').innerHTML=`<h2>출력 y=${oy}, x=${ox}</h2><div class="mod"><code>${callText()}</code></div><dl>`+
+    `<dt>위치를 적는 법</dt><dd>numpy <code>out[${oy}, ${ox}]</code> · OpenCV 점 <code>(${ox}, ${oy})</code></dd>`+
+    `<dt>원본에서 읽은 곳</dt><dd><code>${read}</code></dd>`+
+    `<dt>계산</dt><dd>${calc}</dd>`+
+    `<dt>결과 값${Array.isArray(r.v)?' (배열 순서대로)':''}</dt><dd><span class="sw" style="background:${r.color}"></span><code>${val}</code></dd>`+
+    `<dt>볼 곳</dt><dd class="hook">${hook}</dd></dl>`;
+}
+function summary(cols,rows){
+  if(st.op==='size'){
+    let hit=0;
+    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const a=area(x,y);if(a.x<=LINE&&LINE<a.x+a.k)hit++;}
+    return `<span>${st.interp} 1/${st.n}</span>인자는 (w, h) = (${cols}, ${rows}), 결과 shape은 (${rows}, ${cols}, 3)이다. 초록 선(x=7)을 읽은 출력 픽셀은 ${hit}개다. `+(hit?'선이 남는다.':'선이 통째로 사라졌다.');
+  }
+  if(st.op==='chan')return st.order==='bgr'?'<span>정상</span>imwrite가 기대하는 BGR 배열을 넘겨 색이 그대로 저장된다.':'<span>채널 뒤바뀜</span>RGB 배열을 그대로 넘겨 빨간 원이 파랗게 저장된다. 예외도 경고도 없다.';
+  if(st.op==='gray')return '<span>GRAY</span>세 채널을 가중합해 한 채널로 만든다. 초록의 가중치가 가장 커서 초록 선이 빨간 원보다 밝다.';
+  let on=0,red=0,total=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=compute(x,y).v;if(v)on++;if(inDisc(x,y)){total++;if(v)red++;}}
+  return `<span>마스크</span>255인 픽셀은 ${on}개다. 빨간 원 ${total}개 중 ${red}개를 골랐고, 원이 아닌 픽셀 ${on-red}개가 섞였다.`;
+}
+function select(focusSvg){
+  const n=scale(),ox=Math.floor(st.x/n),oy=Math.floor(st.y/n),a=area(ox,oy);
+  mark(gs,a.x*C,a.y*C,a.k*C);mark(go,ox*C*n,oy*C*n,C*n);
+  roving(gs,st.x,st.y,focusSvg===gs);roving(go,ox,oy,focusSvg===go);
+  detail(ox,oy);
+}
+function render(){
+  const n=scale(),cols=W/n,rows=H/n;
+  document.querySelectorAll('[data-for]').forEach(e=>{e.hidden=e.dataset.for!==st.op});
+  $('hloV').textContent=st.hlo;$('hhiV').textContent=st.hhi;$('sloV').textContent=st.slo;
+  $('oshape').textContent=st.op==='gray'||st.op==='hsv'?`out (${rows}, ${cols})`:`out (${rows}, ${cols}, 3)`;
+  grid(go,cols,rows,C*n,(x,y)=>compute(x,y).color,'출력');
+  $('now').innerHTML=summary(cols,rows);
+  select();
+}
+function group(id,fn){
+  $(id).addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    $(id).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+    fn(b.dataset.v);render();
+  });
+}
+group('ops',v=>{
+  st.op=v;
+  // 각 처리에서 볼거리가 있는 픽셀로 옮긴다
+  [st.x,st.y]=v==='size'||v==='gray'?[LINE,5]:[11,8];
+});
+group('interp',v=>{st.interp=v});
+group('ratio',v=>{st.n=Number(v)});
+group('order',v=>{st.order=v});
+['hlo','hhi','slo'].forEach(id=>$(id).addEventListener('input',e=>{st[id]=Number(e.target.value);render()}));
+
+[gs,go].forEach(svg=>{
+  const step=()=>svg===go?scale():1;
+  const pick=(t,focus)=>{st.x=Number(t.dataset.x)*step();st.y=Number(t.dataset.y)*step();select(focus?svg:null)};
+  svg.addEventListener('click',e=>{const t=e.target.closest('.px');if(t)pick(t,false)});
+  svg.addEventListener('keydown',e=>{
+    const t=e.target.closest('.px');if(!t)return;
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(t,true);return}
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if(!d)return;
+    e.preventDefault();
+    const s=step(),nx=Number(t.dataset.x)+d[0],ny=Number(t.dataset.y)+d[1];
+    if(nx<0||ny<0||nx>=W/s||ny>=H/s)return;
+    st.x=nx*s;st.y=ny*s;select(svg);
+  });
+});
+render();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+/* Vision AI 70일 교안 공통 스타일. 교안별 스타일은 각 HTML의 <style>에만 둔다. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3ece8);--mut:light-dark(#5b5551,#b3a9a3);
+  --ac:light-dark(#ff4a1c,#ff6a40);--ac2:light-dark(#1f6feb,#5b9dff);
+  --k:light-dark(#111,#261b17);--kl:light-dark(#2b2b2b,#3b2d27);--kt:#f6f1ee;--kmut:#cfc6c1;
+  --u:light-dark(#f1efed,#1d1613);--ul:light-dark(#fff,#2b211d);--line:light-dark(#d8d3cf,#43352e)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Instrument Sans","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--ac);text-underline-offset:3px}
+a:hover{color:var(--ac)}
+code{font:14px/1.45 ui-monospace,"SF Mono",Consolas,monospace;overflow-wrap:anywhere}
+p code,li code,dd code,td code{background:var(--u);padding:1px 5px;border-radius:4px}
+h1,h2,h3{font-family:"Sofia Sans Condensed","Noto Sans KR",sans-serif;font-weight:900;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5.4vw,52px);letter-spacing:-.01em}
+h2{font-size:clamp(24px,3.4vw,34px);margin-bottom:14px}
+h3{font-size:22px;margin:22px 0 8px}
+p{max-width:72ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+
+/* 상단 내비게이션 */
+nav.top{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:16px clamp(16px,4vw,40px);font-size:14px;color:var(--mut);border-bottom:1px solid var(--line);max-width:none}
+nav.top .home{font-weight:600;color:var(--ink);text-decoration:none}
+nav.top .sp{flex:1}
+nav.top a[hidden]{display:none}
+
+/* 머리말 */
+header{padding:36px 0 20px}
+header .kicker{font-size:14px;font-weight:600;color:var(--ac);margin:0 0 10px;letter-spacing:.02em}
+header .lead{max-width:66ch;color:var(--mut);margin:12px 0 0;font-size:17px}
+header b{color:var(--ac)}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0;margin:24px 0 0;padding:0;list-style:none}
+.meta>li{border-top:4px solid var(--ink);padding:12px 18px 12px 0}
+.meta>li:first-child{border-color:var(--ac)}
+.meta .lab{display:block;font-size:13px;color:var(--mut);font-weight:600}
+.meta ul{margin:4px 0 0;padding-left:18px}
+
+/* 대화형 그림 무대 */
+.stage{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:start;padding-bottom:40px}
+@media(max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+button,.btn{font:600 15px/1 "Instrument Sans","Noto Sans KR",sans-serif;min-height:44px;padding:0 14px;border-radius:6px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button.go{background:var(--ac);border-color:var(--ac);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+input[type=range]{accent-color:var(--ac);width:100%;max-width:360px}
+label.slider{display:grid;gap:4px;font-size:14px;color:var(--mut);margin:6px 0}
+label.slider output{color:var(--ink);font-weight:600}
+.now{min-height:3.2em;margin:6px 0 10px;font-size:16px}
+.now span{color:var(--ac);font-weight:600;margin-right:6px}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:"Instrument Sans","Noto Sans KR",sans-serif}
+canvas{display:block;max-width:100%;height:auto}
+aside.det{border-top:4px solid var(--ink);padding-top:16px}
+aside.det .mod{margin:6px 0 14px;color:var(--mut)}
+dl{margin:0;display:grid;gap:12px}
+dt{font-weight:600;font-size:14px;color:var(--mut)}
+dd{margin:2px 0 0}
+dd.hook{color:var(--ac);font-weight:600}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* 본문 절 */
+section{padding:44px 0;border-top:1px solid var(--line)}
+section .sub{color:var(--mut);max-width:66ch;margin:0 0 22px}
+.dark{background:var(--k);color:var(--kt);border:0}
+.dark p,.dark .sub{color:var(--kmut)}
+.dark code{background:rgba(255,255,255,.1)}
+.bars{display:grid;gap:14px;max-width:900px}
+.bar .lab{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font-size:15px;margin-bottom:6px}
+.bar .lab b{font-weight:600}
+.bar .tr{height:22px;background:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.12));border-radius:3px;overflow:hidden}
+.dark .bar .tr{background:rgba(255,255,255,.12)}
+.bar .fl{height:100%;background:var(--ac)}
+.scale{display:flex;justify-content:space-between;font-size:13px;color:#a99f99;max-width:900px;margin-top:8px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0;margin-top:8px}
+.st{padding:16px 18px 16px 0;border-top:4px solid var(--ink)}
+.dark .st{border-color:var(--kt)}
+.st:last-child{border-color:var(--ac)}
+.st .who{font-size:14px;color:var(--mut)}
+.dark .st .who{color:var(--kmut)}
+.st .what{font-family:"Sofia Sans Condensed","Noto Sans KR",sans-serif;font-weight:900;font-size:24px;margin:4px 0}
+.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px}
+.cmp>div{border-left:4px solid var(--ac);padding-left:16px}
+.cmp p{margin:8px 0}
+.bufs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:24px}
+.bufs .big{font-family:"Sofia Sans Condensed","Noto Sans KR",sans-serif;font-weight:900;font-size:28px}
+.bufs p{margin:6px 0;color:var(--mut)}
+.note{border-left:4px solid var(--ac2);padding:4px 0 4px 16px;color:var(--mut);max-width:72ch}
+table{border-collapse:collapse;width:100%;max-width:900px;font-size:15px;margin:12px 0}
+th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:600;border-bottom:2px solid var(--ink)}
+
+/* 실습 */
+ol.lab{list-style:none;counter-reset:s;padding:0;margin:0;display:grid;gap:28px;max-width:960px}
+ol.lab>li{counter-increment:s;padding-left:56px;position:relative}
+ol.lab>li::before{content:counter(s);position:absolute;left:0;top:0;width:40px;height:40px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:900 20px/1 "Sofia Sans Condensed",sans-serif}
+ol.lab>li>h3{margin-top:6px}
+.code{position:relative;margin:12px 0}
+.code .file{display:inline-block;font:600 13px/1 ui-monospace,monospace;background:var(--kl);color:var(--kt);padding:7px 10px;border-radius:6px 6px 0 0}
+pre{margin:0;line-height:1.5;background:var(--k);color:var(--kt);padding:16px 18px;border-radius:0 6px 6px 6px;overflow-x:auto;tab-size:4}
+pre code,li pre code,p pre code{font-size:13.5px;overflow-wrap:normal;white-space:pre;background:none;padding:0;border-radius:0;color:inherit}
+.code .copy{position:absolute;top:8px;right:8px;min-height:30px;font-size:12px;padding:0 10px;background:var(--kl);color:var(--kt);border-color:transparent}
+.code:has(.file) .copy{top:36px}
+.out{margin:8px 0 0;font-size:14px;color:var(--mut)}
+.out pre{background:var(--u);color:var(--ink);border-radius:6px;border:1px dashed var(--line)}
+.try{border:2px solid var(--ac);border-radius:8px;padding:6px 20px 14px;max-width:960px;margin-top:28px}
+
+/* 확인 문제 */
+.quiz{display:grid;gap:14px;max-width:900px}
+.quiz .q{border-top:4px solid var(--ink);padding-top:12px}
+.quiz .q p{margin:0 0 8px;font-weight:600}
+details summary{cursor:pointer;color:var(--ac);font-weight:600;min-height:32px}
+details[open] summary{margin-bottom:6px}
+
+/* 더 보기, 바닥글 */
+.more ul{padding-left:18px}
+.license{font-size:14px;color:var(--mut)}
+footer{padding:24px 0 40px;color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
+footer .nextup{font-size:17px;color:var(--ink);margin:0 0 8px}
+
+/* 목록 페이지 */
+.weeks{display:grid;gap:36px;padding:20px 0 60px}
+.week h2{font-size:26px;margin-bottom:8px}
+.days{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:0}
+.days li{border-top:4px solid var(--line);padding:10px 16px 12px 0}
+.days li.done{border-color:var(--ink)}
+.days li.today{border-color:var(--ac)}
+.days .d{font-size:13px;color:var(--mut);font-weight:600}
+.days .t{display:block;font-weight:600}
+.days li:not(.done) .t{color:var(--mut)}

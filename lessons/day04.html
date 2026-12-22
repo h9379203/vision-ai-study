@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 4. numpy 2: 인덱싱과 벡터화, 이미지는 배열 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 인덱싱 그림 */
+#dia{max-width:660px}
+.px{cursor:pointer;stroke:transparent;stroke-width:2;transition:opacity .2s}
+.px.off{opacity:.25}
+.px.in{stroke:var(--ink)}
+.px.cur{stroke:var(--ac2);stroke-width:4;opacity:1}
+.px:focus-visible{outline:none;stroke:var(--ac);stroke-width:4;opacity:1}
+.rs{stroke:var(--line);stroke-width:1}
+.by{fill:var(--line);transition:fill .2s}
+.by.in{fill:var(--ac)}
+.by.cur{stroke:var(--ac2);stroke-width:2}
+.tt{font-size:14px;font-weight:600;fill:var(--ink)}
+.tk{font-size:11px;fill:var(--mut)}
+.sm{font-size:12.5px;fill:var(--mut)}
+#badge rect{fill:var(--ac)}
+#badge text{fill:#fff;font-size:14px;font-weight:600}
+#badge.copy rect{fill:var(--k)}
+#badge.copy text{fill:var(--kt)}
+.sl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 18px;margin-bottom:12px}
+.sl[hidden]{display:none}
+.pts{max-width:76ch;padding-left:20px}
+.pts li{margin:8px 0}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 4 / 70 · 1주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 4 · numpy 2: 인덱싱과 벡터화, 이미지는 배열</p>
+  <h1>대괄호 안에 무엇을 넣느냐가 원본을 가리킬지 복사할지를 정한다</h1>
+  <p class="lead">인덱싱 방식을 고르고 <b>sub += 50</b>을 누르면 그 쓰기가 원본 이미지까지 가는지, 잘라 낸 결과에만 남는지 보인다. 픽셀을 누르면 그 픽셀의 값과 버퍼 안 바이트 위치가 오른쪽에 나온다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>슬라이싱·정수 배열 인덱싱·불리언 마스크로 이미지의 일부(ROI, 채널, 조건을 만족하는 픽셀)를 반복문 없이 다룬다</li>
+      <li>픽셀 단위 반복문을 벡터화 연산으로 바꾸고, 속도 차이를 직접 측정한다</li>
+      <li>이미지가 <code>(H, W, C)</code> 모양의 <code>uint8</code> 배열이라는 것과, 모델 입력(<code>float32</code>, <code>NCHW</code>)으로 바뀌는 과정을 이해한다</li></ul></li>
+    <li><span class="lab">예상 시간</span>70분</li>
+    <li><span class="lab">준비물</span>없음. Day 1의 <code>.venv</code>에 설치한 numpy와 opencv-python을 쓴다(OpenCV는 PNG 저장에만 쓴다). 내려받는 파일은 없고 합성 이미지를 직접 만든다. 결과 PNG 3장은 합쳐서 1MB 미만이다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="modes" role="group" aria-label="인덱싱 방식">
+      <button data-m="slice" aria-pressed="true">슬라이싱 (ROI)</button>
+      <button data-m="chan" aria-pressed="false">채널</button>
+      <button data-m="fancy" aria-pressed="false">정수 배열</button>
+      <button data-m="ix" aria-pressed="false">np.ix_ 격자</button>
+      <button data-m="mask" aria-pressed="false">불리언 마스크</button>
+    </div>
+    <div class="sl" id="slSlice">
+      <label class="slider"><span>y1 = <output id="oy1">1</output></span><input type="range" id="y1" min="0" max="7" value="1"></label>
+      <label class="slider"><span>y2 = <output id="oy2">4</output></span><input type="range" id="y2" min="1" max="8" value="4"></label>
+      <label class="slider"><span>x1 = <output id="ox1">2</output></span><input type="range" id="x1" min="0" max="11" value="2"></label>
+      <label class="slider"><span>x2 = <output id="ox2">6</output></span><input type="range" id="x2" min="1" max="12" value="6"></label>
+    </div>
+    <div class="sl" id="slChan" hidden>
+      <label class="slider"><span>채널 = <output id="och">0 (R)</output></span><input type="range" id="ch" min="0" max="2" value="0"></label>
+    </div>
+    <div class="ctl" role="group" aria-label="쓰기">
+      <button class="go" id="wAdd">sub += 50</button>
+      <button id="wClip">sub에 clip 후 +50</button>
+      <button id="wSet">img[…] = 0</button>
+      <button id="reset">되돌리기</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 600 396" role="group" aria-label="왼쪽 위는 8행 12열 RGB 원본 이미지, 오른쪽 위는 인덱싱 결과 sub, 아래는 원본 버퍼 288바이트"></svg>
+      <figcaption>8×12 RGB 합성 이미지다. 흐린 픽셀은 고르지 않은 것이고, 아래 칸 하나가 1바이트다. 강조색 바이트가 이번 인덱싱이 닿은 곳이다. 픽셀은 방향키로 옮겨 다니고 Enter로 고를 수 있다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>슬라이스는 포인터를 옮기고, 배열과 마스크는 픽셀을 모아 온다</h2>
+    <p class="sub">Day 3에서 view와 copy를 구분했다. 인덱싱 방식에 따라 어느 쪽이 되는지가 갈린다.</p>
+    <table>
+      <thead><tr><th>방식</th><th>예</th><th>읽기 결과</th></tr></thead>
+      <tbody>
+        <tr><td>기본 슬라이싱</td><td><code>img[100:200, 150:350]</code></td><td>view</td></tr>
+        <tr><td>정수 배열(fancy)</td><td><code>img[ys, xs]</code></td><td>copy</td></tr>
+        <tr><td>불리언 마스크</td><td><code>img[mask]</code></td><td>copy</td></tr>
+      </tbody>
+    </table>
+    <div class="cmp">
+      <div><h3>ROI 자르기는 view다</h3>
+        <p><code>img[y1:y2, x1:x2]</code>는 data 포인터와 shape만 바꾸고 데이터를 복사하지 않는다. strides는 원본과 같다(640 폭 컬러 이미지라면 행 간격 1,920바이트).</p>
+        <p style="color:var(--mut)">C에서 <code>base + y1*stride + x1*3</code>으로 포인터를 옮겨 부분 영역을 가리키는 것과 같다. 그래서 ROI를 수정하면 원본이 바뀐다.</p></div>
+      <div><h3>마스크는 읽을 때 복사, 쓸 때 원본 수정이다</h3>
+        <p><code>a = img[mask]</code>는 복사본이지만 <code>img[mask] = 값</code>은 원본의 해당 위치에 쓴다.</p>
+        <p style="color:var(--mut)">대입은 <code>__setitem__</code>이므로 원본을 직접 건드린다. 위 그림에서 마스크를 고르고 <code>sub += 50</code>과 <code>img[…] = 0</code>을 차례로 누르면 차이가 보인다.</p></div>
+    </div>
+    <h3>헷갈리기 쉬운 세 가지</h3>
+    <ul class="pts">
+      <li><b>인덱스 순서는 <code>[y, x]</code>다.</b> 이미지는 행(세로)이 먼저다. 원점은 좌상단이고 y는 아래로 늘어난다. <code>shape</code>도 <code>(H, W, C)</code> 순이다. 반면 OpenCV의 점 좌표나 <code>cv2.resize</code>의 크기 인자는 <code>(x, y)</code>, <code>(w, h)</code> 순이라 헷갈리기 쉽다. Day 5에서 다시 만난다.</li>
+      <li><b>정수 배열 인덱싱은 짝을 지어 고른다.</b> <code>img[ys, xs]</code>는 <code>ys[i], xs[i]</code>를 한 쌍으로 하는 점들의 픽셀을 모은다. <code>ys</code>와 <code>xs</code>의 길이가 같아야 하고, 결과는 <code>(점 개수, 3)</code>이다. 격자(모든 y × 모든 x)가 필요하면 <code>img[np.ix_(ys, xs)]</code>를 쓴다.</li>
+      <li><b><code>np.where</code>는 인자 수에 따라 하는 일이 다르다.</b> <code>np.where(mask)</code>는 조건을 만족하는 위치의 좌표 배열(<code>ys</code>, <code>xs</code>)을 돌려준다. 이 좌표로 경계 박스를 구할 수 있고, 이후 탐지 후처리에서 자주 쓰는 패턴이다. 인자 세 개짜리 <code>np.where(cond, a, b)</code>는 삼항 연산자(<code>cond ? a : b</code>)의 배열판이다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>벡터화는 루프를 인터프리터 밖으로 내리는 것이다</h2>
+    <p class="sub">파이썬의 이중 <code>for</code>는 한 픽셀마다 바이트코드 해석, 객체 생성, 타입 검사를 거친다. 같은 일을 numpy 연산 한 줄로 쓰면 루프는 C로 컴파일된 내부 루프(ufunc)가 돌고, 연속 메모리를 SIMD로 처리할 수 있다. 직접 짠 C++ 루프와 비슷한 속도에 가까워진다고 보면 된다.</p>
+    <div class="bars" aria-label="그레이스케일 변환 시간 예시">
+      <div class="bar"><div class="lab"><b>파이썬 이중 for, 307,200픽셀</b><span>약 800ms (예시)</span></div><div class="tr"><div class="fl" style="width:100%"></div></div></div>
+      <div class="bar"><div class="lab"><b>img.astype(np.float32) @ GRAY_W</b><span>약 1ms (예시)</span></div><div class="tr"><div class="fl" style="width:.125%"></div></div></div>
+    </div>
+    <p>막대 길이는 예시 값의 비율 그대로다. 480x640 이미지를 파이썬 루프로 픽셀 하나씩 처리하면 초 단위, 벡터화하면 밀리초 단위다. 수백 배 이상 차이 나는 것이 보통이다. 실제 값은 실습에서 잰다.</p>
+    <div class="cmp">
+      <div><h3>대가는 임시 배열이다</h3>
+        <p><code>a * b + c</code>는 <code>a * b</code> 결과를 담을 중간 배열을 하나 할당한다. 1080p <code>float32</code> 3채널 배열은 약 25MB(1920x1080x3x4)이므로 표현식이 길면 임시 버퍼가 쌓인다. 필요하면 <code>+=</code> 같은 in-place 연산이나 <code>out=</code> 인자를 쓴다.</p></div>
+      <div><h3>반복문이 사라지는 것은 아니다</h3>
+        <p>픽셀 단위가 아니라 프레임 단위 루프(Day 6)는 당연히 파이썬에서 돈다. 벡터화 대상은 "배열 전체에 같은 연산을 적용하는" 안쪽 루프다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>이미지는 (H, W, C) 모양의 uint8 배열일 뿐이다</h2>
+    <div class="bufs">
+      <div><div class="big">(H, W, 3)</div><p>컬러 이미지는 <code>(H, W, 3)</code>, 흑백은 <code>(H, W)</code>다. 640x480 컬러는 921,600바이트(Day 2, 3에서 본 값)다.</p></div>
+      <div><div class="big">0 ~ 255</div><p>값은 <code>uint8</code>이다. 연산에서 조용히 감긴다(Day 3). 밝기를 더할 때는 넓은 타입으로 올려 계산하고 <code>np.clip</code>으로 0~255에 맞춘 뒤 <code>uint8</code>로 되돌린다.</p></div>
+      <div><div class="big">BGR / RGB</div><p>채널 순서는 라이브러리마다 다르다. OpenCV가 읽은 이미지는 <b>BGR</b>, PIL이나 대부분의 PyTorch 모델은 <b>RGB</b>를 기대한다. 이 단원의 합성 이미지는 RGB 순서로 만든다.</p></div>
+    </div>
+    <ul class="pts">
+      <li>채널 순서를 틀리면 오류 없이 색만 이상해지고 정확도가 조용히 떨어진다. 데이터가 어느 순서인지 코드에 주석으로 남기는 습관을 들인다.</li>
+      <li><code>float32</code>를 <code>uint8</code>로 <code>astype</code>하면 <b>반올림이 아니라 소수점 버림</b>이다. 필요하면 <code>np.rint</code>를 먼저 적용한다.</li>
+    </ul>
+    <p class="note">NumPy 2에서는 <code>uint8</code> 범위를 벗어나는 파이썬 정수(예: <code>img + 300</code>)를 더하면 <code>OverflowError</code>가 나지만, 범위 안의 값(<code>img + 50</code>)은 감기는 연산이 그대로 통과한다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>모델 입력은 같은 픽셀을 타입과 순서만 바꿔 다시 놓은 것이다</h2>
+    <p class="sub">모델 입력 전처리는 아래 흐름의 반복이다. 이후 단원에서 계속 쓴다. 출발은 OpenCV가 읽은 HWC <code>uint8</code>(BGR)이다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">1 · 채널 교환</div><div class="what">BGR → RGB</div><div>HWC <code>uint8</code> 그대로 채널 순서만 바꾼다</div></div>
+      <div class="st"><div class="who">2 · 타입과 범위</div><div class="what">float32, /255</div><div>0~1 범위가 된다. 바이트 수는 4배</div></div>
+      <div class="st"><div class="who">3 · 정규화</div><div class="what">(x - 평균) / 표준편차</div><div>채널별 값 <code>(3,)</code>을 브로드캐스팅한다</div></div>
+      <div class="st"><div class="who">4 · 축 순서</div><div class="what">HWC → CHW</div><div><code>transpose(2, 0, 1)</code></div></div>
+      <div class="st"><div class="who">5 · 배치 축</div><div class="what">(1, C, H, W)</div><div>앞에 크기 1인 축을 추가한다</div></div>
+    </div>
+    <h3>그레이스케일은 행렬곱 한 번이다</h3>
+    <p>그레이스케일은 채널의 가중합이다. 사람의 시각 민감도를 반영한 BT.601 가중치 <code>0.299 R + 0.587 G + 0.114 B</code>를 쓴다. 가중합을 <code>(H, W, 3) @ (3,)</code> 행렬곱 한 번으로 쓸 수 있다. 마지막 축에서 내적을 하는 연산이다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>디렉터리 준비</h3>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day04</code></pre></div></li>
+      <li><h3>예제 코드</h3>
+        <p><code>labs/day04/image_as_array.py</code>를 만든다.</p>
+        <div class="code"><span class="file">labs/day04/image_as_array.py</span><pre><code>"""Day 4: 이미지는 배열. 인덱싱, 벡터화, 표현 형식."""
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+H, W = 480, 640
+GRAY_W = np.array([0.299, 0.587, 0.114], dtype=np.float32)  # RGB 순서 가중치(BT.601)
+
+
+def make_image() -&gt; np.ndarray:
+    """RGB 순서의 합성 이미지: 그라디언트 배경 + 흰 사각형 + 빨간 원."""
+    y, x = np.mgrid[0:H, 0:W]
+    img = np.empty((H, W, 3), dtype=np.uint8)
+    img[..., 0] = x * 255 // (W - 1)   # R: 왼쪽에서 오른쪽으로 증가
+    img[..., 1] = y * 255 // (H - 1)   # G: 위에서 아래로 증가
+    img[..., 2] = 128                  # B: 고정
+    img[100:200, 150:350] = (255, 255, 255)          # 슬라이스에 (3,)을 브로드캐스트
+    circle = (x - 480) ** 2 + (y - 300) ** 2 &lt; 60 ** 2
+    img[circle] = (255, 0, 0)                        # 마스크 대입은 원본에 쓴다
+    return img
+
+
+def demo_indexing(img: np.ndarray) -&gt; None:
+    print("\n== 1. 인덱싱 ==")
+    print("img[0, 0]    =", img[0, 0], "| img[-1, -1] =", img[-1, -1])
+    roi = img[100:200, 150:350]
+    print("roi          :", roi.shape, roi.strides, "공유:", np.shares_memory(img, roi))
+    red = img[..., 0]
+    print("R 채널       :", red.shape, red.strides, "C연속:", red.flags["C_CONTIGUOUS"])
+    ys = np.array([0, 100, 479])
+    xs = np.array([0, 150, 639])
+    print("img[ys, xs]  :", img[ys, xs].shape, "(점 3개의 픽셀)")
+    print("img[np.ix_]  :", img[np.ix_(ys, xs)].shape, "(3x3 격자)")
+
+    mask = (img == (255, 0, 0)).all(axis=-1)         # (H, W) bool
+    py, px = np.where(mask)
+    print(f"빨간 픽셀 수 : {py.size} | 박스 x: {px.min()} {px.max()} y: {py.min()} {py.max()}")
+    print("roi 평균(RGB):", roi.mean(axis=(0, 1)))
+
+
+def gray_loop(img: np.ndarray) -&gt; np.ndarray:
+    out = np.empty((H, W), dtype=np.float32)
+    for y in range(H):
+        for x in range(W):
+            r, g, b = img[y, x]
+            out[y, x] = 0.299 * r + 0.587 * g + 0.114 * b
+    return out
+
+
+def gray_vec(img: np.ndarray) -&gt; np.ndarray:
+    return img.astype(np.float32) @ GRAY_W           # (H,W,3) @ (3,) -&gt; (H,W)
+
+
+def demo_vectorize(img: np.ndarray) -&gt; None:
+    print("\n== 2. 벡터화 ==")
+    t0 = time.perf_counter()
+    g_loop = gray_loop(img)
+    t_loop = time.perf_counter() - t0
+
+    times = []
+    for _ in range(20):                              # 짧은 연산은 반복해서 최솟값을 쓴다
+        t0 = time.perf_counter()
+        g_vec = gray_vec(img)
+        times.append(time.perf_counter() - t0)
+    t_vec = min(times)
+    print(f"루프 {t_loop:.2f}s | 벡터화 {t_vec * 1000:.2f}ms | 배율 {t_loop / t_vec:.0f}x")
+    print("결과 일치:", np.allclose(g_loop, g_vec, atol=1e-3))
+
+
+def adjust(img: np.ndarray, alpha: float = 1.0, beta: float = 0.0) -&gt; np.ndarray:
+    """대비(alpha)와 밝기(beta) 조정. 넓은 타입으로 계산하고 포화시킨다."""
+    out = (img.astype(np.float32) - 128.0) * alpha + 128.0 + beta
+    return np.clip(np.rint(out), 0, 255).astype(np.uint8)
+
+
+def demo_uint8(img: np.ndarray) -&gt; None:
+    print("\n== 3. uint8 포화 ==")
+    bad = img + 50                                   # uint8 그대로 더함: 감긴다
+    good = np.clip(img.astype(np.int16) + 50, 0, 255).astype(np.uint8)
+    print("img + 50     : dtype =", bad.dtype, "| 달라진 원소 수:", np.count_nonzero(bad != good))
+    print("흰 픽셀 255+50 -&gt;", bad[150, 200], "(정상이면 [255 255 255])")
+    v = np.array([0.9, 1.5, 254.6], dtype=np.float32)
+    print("astype 단순 변환:", v.astype(np.uint8), "| rint 후 변환:", np.rint(v).astype(np.uint8))
+    out = adjust(img, alpha=1.5, beta=-20)
+    print("contrast 1.5 : dtype =", out.dtype, "범위 =", f"{out.min()}~{out.max()}")
+
+
+def demo_layout(img: np.ndarray, out_dir: Path) -&gt; None:
+    print("\n== 4. 표현 형식 ==")
+    x = img.astype(np.float32) / 255.0
+    nchw = np.ascontiguousarray(x.transpose(2, 0, 1))[None]   # (1, 3, H, W)
+    print(f"HWC uint8    : {img.shape} {img.nbytes:,} B")
+    print(f"NCHW float32 : {nchw.shape} {nchw.nbytes:,} B")
+
+    bgr = np.ascontiguousarray(img[..., ::-1])       # RGB -&gt; BGR. cv2에는 연속 배열을 넘긴다
+    print("RGB[0,0]", img[0, 0], "-&gt; BGR[0,0]", bgr[0, 0])
+
+    gray = np.rint(gray_vec(img)).astype(np.uint8)
+    binary = np.where(gray &gt; 128, 255, 0).astype(np.uint8)   # np.where는 int64를 주므로 uint8로 되돌린다
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_dir / "rgb.png"), bgr)       # cv2는 BGR을 기대한다
+    cv2.imwrite(str(out_dir / "gray.png"), gray)
+    cv2.imwrite(str(out_dir / "binary.png"), binary)
+    print(f"저장: {out_dir}/ (rgb.png, gray.png, binary.png)")
+
+
+if __name__ == "__main__":
+    image = make_image()
+    demo_indexing(image)
+    demo_vectorize(image)
+    demo_uint8(image)
+    demo_layout(image, Path("data/day04"))</code></pre></div></li>
+      <li><h3>실행</h3>
+        <p>저장소 루트에서 실행한다(<code>data/</code>는 <code>.gitignore</code>에 이미 들어 있다).</p>
+        <div class="code"><pre><code>python labs/day04/image_as_array.py
+open data/day04/rgb.png</code></pre></div>
+        <div class="out">예상 출력(속도와 일부 숫자는 환경마다 다르다)<pre><code>== 1. 인덱싱 ==
+img[0, 0]    = [  0   0 128] | img[-1, -1] = [255 255 128]
+roi          : (100, 200, 3) (1920, 3, 1) 공유: True
+R 채널       : (480, 640) (1920, 3) C연속: False
+img[ys, xs]  : (3, 3) (점 3개의 픽셀)
+img[np.ix_]  : (3, 3, 3) (3x3 격자)
+빨간 픽셀 수 : 약 11,300 | 박스 x: 421 539 y: 241 359
+roi 평균(RGB): [255. 255. 255.]
+
+== 2. 벡터화 ==
+루프 0.8s 안팎 | 벡터화 1ms 안팎 | 배율 수백~수천 x
+결과 일치: True
+
+== 3. uint8 포화 ==
+img + 50     : dtype = uint8 | 달라진 원소 수: 약 19만
+흰 픽셀 255+50 -&gt; [49 49 49] (정상이면 [255 255 255])
+astype 단순 변환: [  0   1 254] | rint 후 변환: [  1   2 255]
+contrast 1.5 : dtype = uint8 범위 = 0~255
+
+== 4. 표현 형식 ==
+HWC uint8    : (480, 640, 3) 921,600 B
+NCHW float32 : (1, 3, 480, 640) 3,686,400 B
+RGB[0,0] [  0   0 128] -&gt; BGR[0,0] [128   0   0]
+저장: data/day04/ (rgb.png, gray.png, binary.png)</code></pre></div></li>
+      <li><h3>출력에서 확인할 지점</h3>
+        <ul class="pts">
+          <li>ROI의 strides가 원본과 같은 <code>(1920, 3, 1)</code>이고 메모리를 공유한다. 포인터와 shape만 바뀐 것이다.</li>
+          <li>R 채널 <code>img[..., 0]</code>은 strides가 <code>(1920, 3)</code>이라 3바이트씩 건너뛰며 읽는다. 연속이 아니다. 채널 한 장만 자주 쓸 때는 <code>ascontiguousarray</code> 복사가 이득일 수 있다.</li>
+          <li>흰 픽셀 255에 50을 더하면 305가 아니라 49다. 밝은 영역이 어둡게 뒤집히는 이 버그는 눈으로 보면 바로 드러난다. <code>rgb.png</code>와 같은 연산을 <code>bad</code> 배열로 저장해서 비교해 봐도 좋다.</li>
+          <li>루프 버전과 벡터화 버전의 결과가 <code>allclose</code>로 일치한다. 한쪽은 <code>float64</code>, 다른 쪽은 <code>float32</code>로 계산하므로 <code>==</code>가 아니라 <code>allclose</code>를 쓴다(Day 3의 float 비교 원칙).</li>
+          <li><code>binary.png</code>에서 밝은 영역(흰 사각형, 오른쪽 아래의 밝은 그라디언트)만 흰색으로 남는다.</li>
+        </ul></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><b>알파 블렌딩.</b> <code>alpha = np.linspace(0, 1, W, dtype=np.float32)[None, :, None]</code>(shape <code>(1, W, 1)</code>)을 만들어 <code>img</code>와 반전 이미지 <code>255 - img</code>를 <code>alpha * a + (1 - alpha) * b</code>로 섞는다. <code>alpha</code>가 왼쪽에서 0이므로 <code>a</code>에 반전 이미지, <code>b</code>에 <code>img</code>를 넣는다. 왼쪽은 원본, 오른쪽은 반전으로 서서히 바뀌어야 한다. 결과는 <code>uint8</code>로 되돌려 <code>data/day04/blend.png</code>로 저장하고, 브로드캐스트 결과 shape이 <code>(H, W, 3)</code>인지 확인한다.</li>
+        <li><b>히스토그램과 임계값.</b> <code>np.bincount(gray.ravel(), minlength=256)</code>으로 밝기 히스토그램을 만들고 합이 307,200인지, 가장 많은 밝기 값이 무엇인지(<code>argmax</code>) 확인한다. 이어서 <code>gray &gt; t</code>의 <code>t</code>를 50, 128, 200으로 바꿔 흰 픽셀 개수(<code>np.count_nonzero</code>)가 어떻게 변하는지 표로 적는다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 1920x1080 RGB <code>uint8</code> 프레임 한 장의 바이트 수는? 이를 <code>float32</code> <code>NCHW</code>로 바꿔 배치 8장을 만들면 몇 바이트인가?</p>
+        <details><summary>답 보기</summary><code>1920 x 1080 x 3 = 6,220,800</code> 바이트(약 5.9MiB)다. <code>float32</code>는 요소당 4바이트이므로 한 장이 24,883,200바이트이고, 배치 8장은 <code>8 x 3 x 1080 x 1920 x 4 = 199,065,600</code> 바이트(약 190MiB)다. 같은 이미지가 <code>uint8</code>에서 <code>float32</code>로 가면 4배가 된다.</details></div>
+      <div class="q"><p>2. 박스 <code>(x1, y1, x2, y2) = (50, 100, 200, 220)</code>을 <code>(480, 640, 3)</code> 이미지에서 잘라내는 식과 결과 shape은? 결과를 수정하면 원본이 바뀌는가?</p>
+        <details><summary>답 보기</summary><code>img[100:220, 50:200]</code>이고 shape은 <code>(120, 150, 3)</code>이다. 인덱스 순서가 <code>[y, x]</code>임에 주의한다. 기본 슬라이싱이므로 view이고, 수정하면 원본이 바뀐다. 원본을 보존해야 하면 <code>.copy()</code>를 붙인다.</details></div>
+      <div class="q"><p>3. <code>a = np.array([250, 10], dtype=np.uint8)</code>일 때 <code>a - 20</code>의 결과는? 0 아래로 내려가지 않게(포화) 하려면?</p>
+        <details><summary>답 보기</summary><code>[230, 246]</code>이다. 10에서 20을 빼면 -10이 아니라 256을 더해 감긴 246이 된다. 포화시키려면 <code>np.clip(a.astype(np.int16) - 20, 0, 255).astype(np.uint8)</code>로 <code>[230, 0]</code>을 얻는다. OpenCV의 <code>cv2.add</code>, <code>cv2.subtract</code>는 <code>uint8</code>에서 처음부터 포화 연산이다. 차이는 Day 5에서 확인한다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://numpy.org/doc/stable/user/basics.indexing.html">NumPy 인덱싱 공식 설명(기본·고급 인덱싱, 불리언 마스크)</a></li>
+      <li><a href="https://numpy.org/doc/stable/reference/ufuncs.html">NumPy ufunc 레퍼런스(요소별 연산, <code>out=</code>, 브로드캐스팅)</a></li>
+      <li><a href="https://numpy.org/neps/nep-0050-scalar-promotion.html">NEP 50, 파이썬 스칼라와 타입 승격 규칙(NumPy 2의 <code>uint8 + 정수</code> 동작 근거)</a></li>
+    </ul>
+    <p class="license">라이선스: numpy는 BSD-3-Clause, opencv-python은 Apache-2.0으로 상용 사용이 가능하다. 이미지는 직접 합성하므로 데이터 라이선스는 없다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 5. OpenCV 1: 이미지 입출력과 기본 처리. BGR/RGB, 리사이즈, 색공간 변환, 도형·텍스트 그리기를 다룬다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const H=8,W=12,RB=W*3;               // 한 행 36바이트
+const YS=[0,2,7],XS=[0,3,11];
+const CN=['R','G','B'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
+// 실습 코드와 같은 구성의 작은 합성 이미지
+const base=new Uint8Array(H*RB);
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  let p=[Math.floor(x*255/(W-1)),Math.floor(y*255/(H-1)),128];
+  if(y>=1&&y<3&&x>=2&&x<6)p=[255,255,255];
+  if((x-9)**2+(y-5)**2<4)p=[255,0,0];
+  base.set(p,y*RB+x*3);
+}
+const MASK=[];
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const o=y*RB+x*3;
+  if(base[o]==255&&base[o+1]==0&&base[o+2]==0)MASK.push([y,x]);
+}
+let img=base.slice(),mode='slice',cur=[1,2],sel=null,sub=null,last='아직 쓰지 않았다.';
+const roi={y1:1,y2:4,x1:2,x2:6};
+let chan=0;
+
+// SVG 뼈대는 한 번만 만들고 이후 속성만 바꾼다
+const OX=24,OY=40,C=28,RX=400,RY=40,C2=16,MY=302,BW=W*C/RB,BH=11;
+let s=`<text class="tt" x="${OX}" y="14">원본 img (8, 12, 3)</text><text class="tt" id="subT" x="${RX}" y="14"></text>`;
+for(let x=0;x<W;x++)s+=`<text class="tk" x="${OX+x*C+C/2}" y="33" text-anchor="middle">${x}</text>`;
+for(let y=0;y<H;y++)s+=`<text class="tk" x="${OX-6}" y="${OY+y*C+18}" text-anchor="end">${y}</text>`;
+for(let y=0;y<H;y++)for(let x=0;x<W;x++)
+  s+=`<rect class="px" data-y="${y}" data-x="${x}" tabindex="-1" role="button" x="${OX+x*C+2}" y="${OY+y*C+2}" width="${C-4}" height="${C-4}" rx="2"/>`;
+for(let i=0;i<H*W;i++)s+=`<rect class="rs" width="${C2-2}" height="${C2-2}"/>`;
+s+=`<g id="badge"><rect x="${RX}" y="186" width="192" height="30" rx="4"/><text id="bT" x="${RX+96}" y="206" text-anchor="middle"></text></g>`+
+  `<text class="sm" id="r1" x="${RX}" y="238"></text><text class="sm" id="r2" x="${RX}" y="256"></text>`+
+  `<text class="tt" x="${OX}" y="291">원본 버퍼 288바이트 (한 줄 = 한 행 36바이트)</text>`;
+for(let y=0;y<H;y++)for(let b=0;b<RB;b++)
+  s+=`<rect class="by" x="${(OX+b*BW+.7).toFixed(2)}" y="${MY+y*BH}" width="${(BW-1.4).toFixed(2)}" height="${BH-2}"/>`;
+s+=`<text class="sm" id="m1" x="${RX}" y="318"></text><text class="sm" id="m2" x="${RX}" y="338"></text><text class="sm" id="m3" x="${RX}" y="358"></text>`;
+const svg=$('dia');svg.innerHTML=s;
+const px=[...svg.querySelectorAll('.px')],rs=[...svg.querySelectorAll('.rs')],by=[...svg.querySelectorAll('.by')];
+
+function pick(){
+  const all=[0,1,2];
+  if(mode=='slice'){
+    const {y1,y2,x1,x2}=roi,pts=[];
+    for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++)pts.push([y,x]);
+    return {pts,cols:x2-x1,ch:all,view:true,expr:`img[${y1}:${y2}, ${x1}:${x2}]`,shape:`(${y2-y1}, ${x2-x1}, 3)`,
+      off:y1*RB+x1*3,offT:`${y1}*36 + ${x1}*3`,str:'(36, 3, 1)',
+      d:'data 포인터와 shape만 바꾼다. strides는 원본과 같다.',c:`uint8_t* p = base + ${y1}*36 + ${x1}*3;`};
+  }
+  if(mode=='chan'){
+    const pts=[];
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++)pts.push([y,x]);
+    return {pts,cols:W,ch:[chan],view:true,expr:`img[..., ${chan}]`,shape:'(8, 12)',off:chan,offT:`${chan}`,str:'(36, 3)',
+      d:`${CN[chan]} 채널만 가리킨다. 3바이트씩 건너뛰며 읽으므로 C 연속이 아니다.`,c:`uint8_t* p = base + ${chan};  // p[y*36 + x*3]`};
+  }
+  if(mode=='fancy')return {pts:YS.map((y,i)=>[y,XS[i]]),cols:3,ch:all,view:false,expr:'img[ys, xs]',shape:'(3, 3)',
+    d:'ys = [0, 2, 7], xs = [0, 3, 11]을 짝지어 점 3개의 픽셀을 모은다. 결과의 3은 각각 점 개수와 채널 수다.',c:'for (i) out[i] = img[ys[i]][xs[i]];'};
+  if(mode=='ix')return {pts:YS.flatMap(y=>XS.map(x=>[y,x])),cols:3,ch:all,view:false,expr:'img[np.ix_(ys, xs)]',shape:'(3, 3, 3)',
+    d:'ys = [0, 2, 7], xs = [0, 3, 11]의 모든 조합, 즉 3x3 격자를 모은다.',c:'for (i) for (j) out[i][j] = img[ys[i]][xs[j]];'};
+  return {pts:MASK,cols:Math.min(12,MASK.length),ch:all,view:false,expr:'img[mask]',shape:`(${MASK.length}, 3)`,
+    d:'mask는 처음 이미지에서 (img == (255, 0, 0)).all(axis=-1)로 만들어 둔 (8, 12) bool 배열이다. True인 픽셀을 행 순서대로 모은다.',c:'if (mask[y][x]) out.push_back(img[y][x]);'};
+}
+const subVal=(i,k)=>{ // 결과의 i번째 픽셀, k번째로 고른 채널
+  if(!sel.view)return sub[i*3+k];
+  const [y,x]=sel.pts[i];return img[y*RB+x*3+sel.ch[k]];
+};
+function reselect(){
+  sel=pick();
+  if(sel.view)sub=null;
+  else{
+    sub=new Uint8Array(sel.pts.length*3);
+    sel.pts.forEach(([y,x],i)=>{for(let k=0;k<3;k++)sub[i*3+k]=img[y*RB+x*3+k]});
+  }
+}
+function render(){
+  const inP=new Set(sel.pts.map(([y,x])=>y*W+x));
+  px.forEach((r,i)=>{
+    const o=i*3,y=Math.floor(i/W),x=i%W,on=inP.has(i),isCur=y==cur[0]&&x==cur[1];
+    r.style.fill=`rgb(${img[o]},${img[o+1]},${img[o+2]})`;
+    r.classList.toggle('off',!on);r.classList.toggle('in',on);r.classList.toggle('cur',isCur);
+    r.setAttribute('tabindex',isCur?'0':'-1');
+    r.setAttribute('aria-label',`img[${y}, ${x}] 값 ${img[o]}, ${img[o+1]}, ${img[o+2]}${on?', 선택됨':''}`);
+  });
+  by.forEach((r,b)=>{
+    const p=Math.floor(b/3);
+    r.classList.toggle('in',inP.has(p)&&sel.ch.includes(b%3));
+    r.classList.toggle('cur',p==cur[0]*W+cur[1]);
+  });
+  rs.forEach((r,i)=>{
+    if(i>=sel.pts.length){r.style.display='none';return}
+    r.style.display='';
+    r.setAttribute('x',RX+(i%sel.cols)*C2);r.setAttribute('y',RY+Math.floor(i/sel.cols)*C2);
+    const v=sel.ch.length==1?[0,0,0].map(()=>subVal(i,0)):[0,1,2].map(k=>subVal(i,k));
+    r.style.fill=`rgb(${v.join(',')})`;
+  });
+  const n=sel.pts.length*sel.ch.length;
+  $('subT').textContent=`결과 sub ${sel.shape}`;
+  $('badge').classList.toggle('copy',!sel.view);
+  $('bT').textContent=sel.view?'view · 원본을 가리킴':'copy · 새 버퍼';
+  $('r1').textContent=sel.view?'새로 할당한 픽셀 데이터: 0바이트':`새로 할당한 픽셀 데이터: ${n}바이트`;
+  $('r2').textContent=`np.shares_memory: ${sel.view?'True':'False'}`;
+  $('m1').textContent=sel.view?`sub의 시작: data + ${sel.off}`:'강조된 바이트를 읽어';
+  $('m2').textContent=sel.view?`sub의 strides: ${sel.str}`:'새 버퍼로 옮겼다.';
+  $('m3').textContent=sel.view?`닿는 바이트: ${n}개`:`읽은 바이트: ${n}개`;
+  const [cy,cx]=cur,o=cy*RB+cx*3;
+  const idx=sel.pts.findIndex(([y,x])=>y==cy&&x==cx);
+  const sv=idx<0?'':(sel.ch.length==1?String(subVal(idx,0)):'['+[0,1,2].map(k=>subVal(idx,k)).join(', ')+']');
+  $('det').innerHTML=`<h2>sub = ${esc(sel.expr)}</h2><div class="mod">${sel.view?'기본 슬라이싱 · view':'고급 인덱싱 · copy'} · shape <code>${esc(sel.shape)}</code></div><dl>`+
+    `<dt>하는 일</dt><dd>${esc(sel.d)}</dd>`+
+    `<dt>C로 쓰면</dt><dd><code>${esc(sel.c)}</code></dd>`+
+    (sel.view?`<dt>시작 위치</dt><dd><code>${esc(sel.offT)}${sel.offT==String(sel.off)?'':' = '+sel.off}</code> 바이트</dd>`:'')+
+    `<dt>누른 픽셀 img[${cy}, ${cx}]</dt><dd>원본 값 <code>[${img[o]}, ${img[o+1]}, ${img[o+2]}]</code>, 버퍼 위치 <code>${cy}*36 + ${cx}*3 = ${o}</code><br>`+
+    (idx<0?'sub에는 들어 있지 않다.':`sub 안의 값 <code>${sv}</code>`)+`</dd>`+
+    `<dt>마지막 쓰기</dt><dd class="hook">${esc(last)}</dd></dl>`;
+}
+function say(tag,t){$('now').innerHTML=`<span>${esc(tag)}</span>${esc(t)}`}
+function intro(){
+  last='아직 쓰지 않았다.';
+  say(sel.view?'view':'copy',sel.view?`${sel.expr}는 원본 버퍼를 가리킨다. sub에 쓰면 원본도 바뀐다.`:`${sel.expr}는 픽셀을 새 버퍼로 모았다. sub에 써도 원본은 그대로다.`);
+}
+function changed(before){
+  let n=0;
+  for(let p=0;p<H*W;p++)if([0,1,2].some(k=>before[p*3+k]!=img[p*3+k]))n++;
+  return n;
+}
+function add(clip){
+  const before=img.slice();let over=0;
+  const f=v=>{const t=v+50;if(t>255)over++;return clip?Math.min(255,t):t&255};
+  if(sel.view)sel.pts.forEach(([y,x])=>sel.ch.forEach(k=>{const o=y*RB+x*3+k;img[o]=f(img[o])}));
+  else for(let i=0;i<sub.length;i++)sub[i]=f(sub[i]);
+  const n=changed(before);
+  last=(sel.view?`sub에 썼는데 원본 픽셀 ${n}개가 바뀌었다.`:'sub만 바뀌었다. 원본에서 바뀐 픽셀은 0개다.')+
+    (over?(clip?` 255를 넘은 값 ${over}개는 255에서 멈췄다.`:` 255를 넘은 값 ${over}개는 256을 뺀 값으로 감겼다(255는 49가 된다).`):'');
+  say(clip?'clip 후 +50':'sub += 50',last);render();
+}
+function setZero(){
+  const before=img.slice();
+  sel.pts.forEach(([y,x])=>sel.ch.forEach(k=>{img[y*RB+x*3+k]=0}));
+  const n=changed(before),ex=sel.expr+' = 0';
+  last=`대입은 __setitem__이라 원본에 바로 쓴다. 원본 픽셀 ${n}개가 바뀌었다.`+(sel.view?' sub도 같은 메모리라 함께 바뀐다.':' 먼저 복사해 둔 sub는 예전 값을 그대로 갖고 있다.');
+  say(ex,last);render();
+}
+$('wAdd').addEventListener('click',()=>add(false));
+$('wClip').addEventListener('click',()=>add(true));
+$('wSet').addEventListener('click',setZero);
+$('reset').addEventListener('click',()=>{img=base.slice();reselect();intro();render()});
+$('modes').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  mode=b.dataset.m;
+  document.querySelectorAll('#modes button').forEach(x=>x.setAttribute('aria-pressed',x==b));
+  $('slSlice').hidden=mode!='slice';$('slChan').hidden=mode!='chan';
+  reselect();cur=[...sel.pts[0]];intro();render();
+});
+['y1','y2','x1','x2'].forEach(k=>$(k).addEventListener('input',()=>{
+  roi[k]=+$(k).value;
+  const a=k[0];                       // 끝이 시작보다 항상 커야 빈 슬라이스가 되지 않는다
+  if(roi[a+'2']<=roi[a+'1']){
+    if(k[1]=='1')roi[a+'2']=roi[a+'1']+1;else roi[a+'1']=roi[a+'2']-1;
+  }
+  ['y1','y2','x1','x2'].forEach(j=>{$(j).value=roi[j];$('o'+j).textContent=roi[j]});
+  reselect();cur=[roi.y1,roi.x1];intro();render();
+}));
+$('ch').addEventListener('input',()=>{chan=+$('ch').value;$('och').textContent=`${chan} (${CN[chan]})`;reselect();intro();render()});
+px.forEach(r=>{
+  const y=+r.dataset.y,x=+r.dataset.x;
+  r.addEventListener('click',()=>{cur=[y,x];render()});
+  r.addEventListener('keydown',e=>{
+    if(e.key=='Enter'||e.key==' '){e.preventDefault();cur=[y,x];render();return}
+    const d={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key];
+    if(!d)return;
+    e.preventDefault();
+    const ny=Math.max(0,Math.min(H-1,y+d[0])),nx=Math.max(0,Math.min(W-1,x+d[1]));
+    px[ny*W+nx].focus();
+  });
+});
+// 브라우저가 이전 슬라이더 값을 복원해도 그림과 맞게 초기화한다
+['y1','y2','x1','x2'].forEach(j=>{$(j).value=roi[j]});$('ch').value=chan;
+reselect();intro();render();
+}
+</script>
+</body>
+</html>
