@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 7. 주간 실습: 웹캠 얼굴 박스 표시 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 장면 + 단계 칸 + 시간 막대 */
+#fig{max-width:660px;width:100%;height:auto}
+.scene .bgr{fill:var(--ul)}
+.scene .cur{stroke:var(--line);stroke-width:2}
+.scene .pf{fill:var(--bg);stroke:var(--mut);stroke-width:2}
+.scene .ppl{opacity:.4}
+.scene .ppl *{fill:var(--mut)}
+.scene .pt{fill:var(--mut)}
+.scene .ptl{fill:none;stroke:var(--mut);stroke-width:2}
+.scene .desk{fill:var(--line)}
+.cand{cursor:pointer}
+.cand rect.b{fill:none;pointer-events:all;stroke-width:3;transition:stroke-width .15s}
+.cand.ok rect.b{stroke:var(--ac)}
+.cand.low rect.b,.cand.miss rect.b{stroke:var(--mut);stroke-dasharray:6 5;stroke-width:2}
+.cand.sel rect.b{stroke-width:5}
+.cand:focus{outline:none}
+.cand:focus-visible rect.b{stroke:var(--ink);stroke-width:4}
+.cand text{font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--ul);stroke-width:3px}
+.cand.ok text{fill:var(--ac)}
+.cand.low text,.cand.miss text{fill:var(--mut)}
+.mk{fill:var(--ac2)}
+.inset rect.fr{fill:var(--bg);stroke:var(--ink);stroke-width:1.5}
+.inset rect.ib{fill:none;stroke:var(--ac);stroke-width:1}
+.inset text{font-size:11px;font-weight:600;fill:var(--ink);paint-order:stroke;stroke:var(--ul);stroke-width:3px}
+.lnk{stroke:var(--line);stroke-width:2}
+.chip{cursor:pointer}
+.chip rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5;transition:stroke .15s}
+.chip .d{font-size:10px;fill:var(--ac);font-weight:600}
+.chip .t{font-size:11px;fill:var(--ink);font-weight:600}
+.chip.sel rect{stroke:var(--ac);stroke-width:3}
+.chip:focus{outline:none}
+.chip:focus-visible rect{stroke:var(--ink);stroke-width:3}
+.seg{fill:var(--mut)}
+.seg.alt{opacity:.55}
+.seg.s-det{fill:var(--ac);opacity:1}
+.seg.hi{stroke:var(--ink);stroke-width:2.5}
+.wait{fill:none;stroke:var(--mut);stroke-dasharray:4 3}
+.tick{stroke:var(--ink);stroke-dasharray:3 3;opacity:.6}
+.tl{font-size:10px;fill:var(--mut)}
+.segl{font-size:11px;fill:var(--ink);font-weight:600}
+.segw{font-size:10px;fill:#fff;font-weight:600}
+.cols15{display:flex;flex-wrap:wrap;font:600 clamp(11px,1.6vw,14px)/1.2 ui-monospace,monospace;margin:10px 0 18px}
+.cols15 span{padding:8px 7px;border-top:4px solid var(--kt)}
+.cols15 span.bx{border-color:var(--ac)}
+.cols15 span.sc{border-color:var(--ac2)}
+.cols15 small{display:block;font-weight:400;opacity:.7;margin-top:3px}
+table.rec td{min-width:3.5em}
+@media (prefers-reduced-motion: reduce){.cand rect.b,.chip rect{transition:none}}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 7 / 70 · 1주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 7 · 주간 실습: 웹캠 얼굴 박스 표시</p>
+  <h1>얼굴 박스 하나는 이번 주 여섯 날의 코드를 한 바퀴 돌아야 화면에 그려진다</h1>
+  <p class="lead"><b>검출기 입력 폭</b>을 줄이면 사진 속 작은 얼굴부터 사라지고, 아래 시간 막대와 표시 FPS가 Day 6의 계단 규칙대로 바뀐다. 검출기를 Haar로 바꾸거나 점수 임계값을 옮기면 남는 박스가 달라지고, 박스나 아래 단계 칸을 누르면 그 값이 어느 날 배운 코드에서 나왔는지 오른쪽에 나온다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>OpenCV 내장 YuNet(<code>cv2.FaceDetectorYN</code>)을 Day 6 캡처 루프의 처리 자리에 넣어 얼굴 박스와 랜드마크를 실시간으로 그린다</li>
+      <li>검출기 입력 크기와 검출기 종류(YuNet, Haar)에 따른 FPS·검출 시간·검출률을 재서 표로 남긴다</li>
+      <li>1주차 결과를 <code>labs/day07/RESULT.md</code>로 묶고 회고한다</li></ul></li>
+    <li><span class="lab">예상 시간</span>90분</li>
+    <li><span class="lab">준비물</span>Day 6의 <code>labs/day06/meter.py</code>, <code>webcam_loop.py</code>. YuNet 모델 <code>face_detection_yunet_2023mar.onnx</code> 약 230KB(MIT). Haar cascade XML은 <code>opencv-python</code>에 이미 들어 있다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="kinds" role="group" aria-label="검출기">
+      <button data-k="yunet" aria-pressed="true">YuNet</button>
+      <button data-k="haar" aria-pressed="false">Haar cascade</button>
+    </div>
+    <div class="ctl">
+      <label class="slider">검출기 입력 폭 <input id="wIn" type="range" min="0" max="6" step="1" value="2"> <output id="wOut">320×180</output></label>
+      <label class="slider">점수 임계값 <input id="thIn" type="range" min="0.5" max="0.95" step="0.01" value="0.7"> <output id="thOut">0.70</output></label>
+    </div>
+    <div class="ctl">
+      <button id="prev">이전 단계</button>
+      <button id="next">다음 단계</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="fig" viewBox="0 0 640 504" role="img" aria-label="1280×720 웹캠 장면 위의 얼굴 후보 박스, 그 아래 이번 주 각 날짜에 해당하는 아홉 처리 단계, 맨 아래 한 반복의 시간 막대"></svg>
+      <figcaption>위는 1280×720 프레임(예시 장면), 오른쪽 아래 작은 상자는 검출기가 실제로 받는 크기다. 실선 박스는 화면에 그리는 것, 점선은 버리거나 놓친 것이다. 점수, 놓치는 크기, 단계별 시간은 원리를 보이려고 만든 예시 값이고, 좌표 변환과 FPS 계산은 그 값으로 실제 계산한다. 실습에서 내 숫자로 바꿔 적는다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>YuNet의 답은 얼굴 하나당 float 15개짜리 행이다</h2>
+    <p class="sub"><code>detect()</code>는 <code>(N, 15)</code> float32 배열을 돌려준다. C++로 쓰면 <code>struct { float box[4]; float lm[10]; float score; }</code>를 N개 이어 붙인 것이고, 행 우선 배치라 Day 3에서 본 대로 strides는 <code>(60, 4)</code>다. 열 순서는 아래와 같다.</p>
+    <div class="cols15" aria-label="YuNet 출력 15열">
+      <span class="bx">x<small>0</small></span><span class="bx">y<small>1</small></span><span class="bx">w<small>2</small></span><span class="bx">h<small>3</small></span>
+      <span>re_x<small>4</small></span><span>re_y<small>5</small></span><span>le_x<small>6</small></span><span>le_y<small>7</small></span>
+      <span>nose_x<small>8</small></span><span>nose_y<small>9</small></span><span>rm_x<small>10</small></span><span>rm_y<small>11</small></span>
+      <span>lm_x<small>12</small></span><span>lm_y<small>13</small></span><span class="sc">score<small>14</small></span>
+    </div>
+    <div class="bufs">
+      <div><div class="big">0~3 박스</div><p>왼쪽 위 꼭짓점과 너비·높이. <code>cv2.rectangle</code>에 넘길 때는 <code>(x, y)</code>, <code>(x + w, y + h)</code>로 바꾼다. 오른쪽 아래 점이 아니라 크기다.</p></div>
+      <div><div class="big">4~13 랜드마크</div><p>오른눈, 왼눈, 코 끝, 오른 입꼬리, 왼 입꼬리 순서의 5점. 왼쪽·오른쪽은 찍힌 사람 기준이다. Day 38에서 이 5점으로 얼굴을 정렬한다.</p></div>
+      <div><div class="big">14 점수</div><p>0~1. 생성할 때 준 <code>score_threshold</code>보다 낮은 후보는 이미 빠져 있다. 겹친 후보는 내부 NMS(Day 23)가 하나로 줄인다.</p></div>
+    </div>
+    <p class="note">좌표는 검출기에 넣은 이미지 기준이다. 1280×720을 320×180으로 줄여 넣었으면 x가 들어 있는 짝수 열(0, 2, 4, …, 12)에 4를, 홀수 열에 4를 곱해야 원본 좌표가 된다. Day 4의 스텝 슬라이스 <code>out[:, 0:14:2]</code>가 이 짝수 열을 한 번에 고른다. 얼굴이 하나도 없으면 빈 배열이 아니라 <code>None</code>이 오므로 <code>imread</code>처럼 먼저 검사한다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Haar와 YuNet은 같은 함수 자리에 들어가지만 놓치는 얼굴이 다르다</h2>
+    <p class="sub">실습 코드에서 두 검출기는 <code>detect(frame) -&gt; list[Face]</code>라는 같은 모양의 메서드만 맞춘다. C++이라면 순수 가상 함수 하나짜리 인터페이스를 두는 자리이고, Python은 같은 이름의 메서드만 있으면 바꿔 끼울 수 있다. 루프와 그리기 코드는 어떤 검출기인지 모른다.</p>
+    <div class="cmp">
+      <div><h3>YuNet · FaceDetectorYN</h3>
+        <p><b>방식:</b> 작은 CNN. ONNX 파일 하나를 OpenCV DNN 모듈이 실행한다</p>
+        <p style="color:var(--mut)">점수와 5점 랜드마크를 준다. 기울어진 얼굴과 옆얼굴도 점수는 낮지만 잡는다. 입력을 줄이면 빨라지는 대신 작은 얼굴을 먼저 놓친다. 손잡이는 <code>score_threshold</code>와 입력 크기다.</p></div>
+      <div><h3>Haar cascade · CascadeClassifier</h3>
+        <p><b>방식:</b> 2001년 Viola–Jones 방식. 명암 차이 특징을 단계별로 거르는 분류기를 여러 크기의 창으로 훑는다</p>
+        <p style="color:var(--mut)">그레이 영상만 보고, 박스만 준다. 점수가 없어 임계값 대신 <code>minNeighbors</code>(겹친 후보가 몇 개 모여야 인정할지)로 오탐을 줄인다. <code>frontalface</code> 파일은 정면 얼굴용이라 옆얼굴을 놓친다.</p></div>
+    </div>
+    <table>
+      <thead><tr><th>항목</th><th>YuNet</th><th>Haar (frontalface_default)</th></tr></thead>
+      <tbody>
+        <tr><td>파일</td><td><code>face_detection_yunet_2023mar.onnx</code> 약 230KB, 따로 받는다</td><td>XML, <code>cv2.data.haarcascades</code> 경로에 들어 있다</td></tr>
+        <tr><td>입력</td><td>BGR 3채널, <code>setInputSize</code>로 정한 크기와 같아야 한다</td><td>그레이 1채널, 크기 제한 없음</td></tr>
+        <tr><td>출력</td><td><code>(N, 15)</code> float32 또는 <code>None</code></td><td><code>(N, 4)</code> int32 또는 빈 tuple</td></tr>
+        <tr><td>조절</td><td><code>score_threshold</code>, <code>nms_threshold</code>, <code>top_k</code></td><td><code>scaleFactor</code>, <code>minNeighbors</code>, <code>minSize</code></td></tr>
+        <tr><td>라이선스</td><td>MIT (opencv_zoo)</td><td>OpenCV에 포함된 Intel 라이선스(BSD 계열)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>이번 주 여섯 날은 face_box.py 한 파일 안에 모두 들어 있다</h2>
+    <p class="sub">오늘 새로 쓰는 것은 검출기 두 줄 정도다. 나머지는 지난 엿새 동안 만든 것을 이어 붙인 것이다. 위 그림의 아홉 칸이 이 표의 순서다.</p>
+    <table>
+      <thead><tr><th>날</th><th>배운 것</th><th>face_box.py에서 쓰인 곳</th></tr></thead>
+      <tbody>
+        <tr><td>Day 1</td><td>uv 가상환경, opencv-python</td><td><code>import cv2</code>, 모델은 Git에서 빠지는 <code>models/</code>에 둔다</td></tr>
+        <tr><td>Day 2</td><td>dataclass, 컨텍스트 매니저, 예외</td><td><code>Face</code>, <code>with timer.measure(...)</code>, <code>try/finally</code>로 카메라 해제</td></tr>
+        <tr><td>Day 3</td><td>shape·dtype·stride, 브로드캐스팅</td><td><code>(N, 15) float32</code>, <code>rects * [sx, sy, sx, sy]</code></td></tr>
+        <tr><td>Day 4</td><td>슬라이싱, HWC uint8</td><td><code>out[:, 0:14:2]</code>, <code>frame.shape[:2]</code></td></tr>
+        <tr><td>Day 5</td><td>BGR, resize, 도형·텍스트</td><td><code>INTER_AREA</code> 축소, <code>rectangle</code>·<code>putText</code>·<code>circle</code></td></tr>
+        <tr><td>Day 6</td><td>캡처 루프, perf_counter, p50·p95</td><td><code>open_camera</code>, <code>StageTimer</code>, 예측 FPS 계산</td></tr>
+        <tr><td>Day 7</td><td>얼굴 검출기</td><td><code>FaceDetectorYN</code>, <code>CascadeClassifier</code></td></tr>
+      </tbody>
+    </table>
+    <p class="note">검출 결과를 화면에 그리는 일과 "이 사람이 맞는가"를 판단하는 일은 다르다. 검출기는 사진 속 얼굴에도 박스를 친다. 박스 안 얼굴이 누구인지는 6주차(안면인식), 실제 사람인지는 7주차(위조얼굴탐지)에서 다룬다. 다음 주에는 오늘 블랙박스로 쓴 <code>detect()</code> 안의 신경망을 연다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>모델 받기와 버전 확인</h3>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day07 models
+curl -L -o models/face_detection_yunet_2023mar.onnx \
+  https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+ls -lh models/face_detection_yunet_2023mar.onnx
+python -c "import cv2; print(cv2.__version__, hasattr(cv2, 'FaceDetectorYN'))"
+python -c "import cv2, os; print(os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'))"</code></pre></div>
+        <div class="out">예상 출력(대략)<pre><code>-rw-r--r--  1 &lt;you&gt;  staff   227K ... models/face_detection_yunet_2023mar.onnx
+4.x.x True
+True</code></pre></div>
+        <p>파일이 수백 바이트밖에 안 되면 Git LFS 포인터 텍스트를 받은 것이다. <code>head -c 200</code>으로 확인하고, 같은 파일을 Hugging Face 미러(<code>https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx</code>)에서 받는다. opencv_zoo는 2023mar 모델에 OpenCV 4.8 이상을 쓰라고 안내한다. <code>models/</code>와 <code>*.onnx</code>는 <code>.gitignore</code>에 있어 커밋되지 않는다.</p></li>
+
+      <li><h3>출력 배열 들여다보기</h3>
+        <p>루프에 넣기 전에 한 장만 검출해서 숫자를 본다. 영상은 저장하지 않고 배열 값만 출력한다.</p>
+        <div class="code"><span class="file">labs/day07/peek_yunet.py</span><pre><code>"""Day 7: YuNet 출력 배열 들여다보기. 카메라에서 한 장만 읽어 숫자만 출력한다."""
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+MODEL = Path("models/face_detection_yunet_2023mar.onnx")
+NAMES = ["x", "y", "w", "h", "re_x", "re_y", "le_x", "le_y",
+         "nose_x", "nose_y", "rm_x", "rm_y", "lm_x", "lm_y", "score"]
+
+
+def grab_frame(index: int = 0, skip: int = 10) -&gt; np.ndarray:
+    cap = cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION)
+    try:
+        if not cap.isOpened():
+            raise RuntimeError("카메라를 열 수 없다. 권한과 번호를 확인할 것")
+        frame = None
+        for _ in range(skip):                  # 노출이 안정될 때까지 몇 장 버린다
+            ok, img = cap.read()
+            if ok:
+                frame = img
+        if frame is None:
+            raise RuntimeError("프레임을 읽지 못했다")
+        return frame
+    finally:
+        cap.release()
+
+
+def main() -&gt; None:
+    frame = grab_frame()
+    h, w = frame.shape[:2]
+    det = cv2.FaceDetectorYN.create(str(MODEL), "", (w, h), 0.9, 0.3, 5000)
+    _, faces = det.detect(frame)
+    print("frame :", frame.shape, frame.dtype)
+    if faces is None:                          # 얼굴이 없으면 None
+        print("faces : None (얼굴 없음)")
+        return
+    print("faces :", faces.shape, faces.dtype, "strides", faces.strides)
+    for name, v in zip(NAMES, faces[0]):
+        print(f"  {name:&lt;7}{v:9.2f}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day07/peek_yunet.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, 숫자와 프레임 크기는 환경마다 다르다)<pre><code>frame : (720, 1280, 3) uint8
+faces : (1, 15) float32 strides (60, 4)
+  x         5xx.xx
+  y         1xx.xx
+  w         2xx.xx
+  h         2xx.xx
+  re_x      5xx.xx
+  ...
+  score       0.9x</code></pre></div>
+        <p>볼 곳은 strides와 <code>re_x &lt; le_x</code>인지다. 찍힌 사람의 오른눈은 화면 왼쪽에 있으므로 거울 반전 전 영상에서는 <code>re_x</code>가 더 작다.</p></li>
+
+      <li><h3>루프에 검출기 넣기</h3>
+        <p>Day 6의 <code>meter.py</code>와 <code>webcam_loop.py</code>의 <code>open_camera</code>를 그대로 가져온다. <code>sys.path</code>에 <code>labs/day06</code>을 넣는 것은 C++에서 <code>-I</code>로 헤더 경로를 더하는 것과 같다. 결과는 <code>runs/day07/results.csv</code>에 한 줄씩 덧붙는다.</p>
+        <div class="code"><span class="file">labs/day07/face_box.py</span><pre><code>"""Day 7: 웹캠 얼굴 박스 표시와 FPS 기록. q 또는 ESC로 끝낸다."""
+import argparse
+import csv
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "day06"))
+from meter import StageTimer         # noqa: E402  Day 6의 측정기
+from webcam_loop import open_camera  # noqa: E402  Day 6의 카메라 열기
+
+MODEL = Path("models/face_detection_yunet_2023mar.onnx")
+CSV_PATH = Path("runs/day07/results.csv")
+WARMUP = 30
+MAX_FAILS = 5
+STAGES = ("read", "prep", "detect", "draw", "show")
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+GREEN = (0, 255, 0)
+MARK_COLORS = [(255, 0, 0), (0, 0, 255), (0, 255, 0), (255, 0, 255), (0, 255, 255)]
+
+
+@dataclass
+class Face:
+    box: np.ndarray    # (4,) int32: x, y, w, h. 원본 프레임 좌표
+    marks: np.ndarray  # (5, 2) int32: 눈 2, 코 끝, 입꼬리 2. Haar는 (0, 2)
+    score: float       # Haar는 점수가 없어 -1.0
+
+
+def fit_size(frame: np.ndarray, det_width: int) -&gt; tuple[int, int]:
+    """가로를 det_width에 맞추고 세로는 비율대로. 원본보다 키우지 않는다."""
+    h, w = frame.shape[:2]
+    dw = min(det_width, w)
+    return dw, round(h * dw / w)
+
+
+def shrink(frame: np.ndarray, size: tuple[int, int]) -&gt; np.ndarray:
+    if size == (frame.shape[1], frame.shape[0]):
+        return frame
+    return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+
+class YuNet:
+    name = "yunet"
+
+    def __init__(self, det_width: int, score: float) -&gt; None:
+        if not MODEL.exists():
+            raise FileNotFoundError(f"{MODEL}이 없다. 실습 1의 curl 명령으로 받는다")
+        self.det_width = det_width
+        self.size = (det_width, det_width)
+        self.net = cv2.FaceDetectorYN.create(str(MODEL), "", self.size, score, 0.3, 5000)
+
+    def detect(self, frame: np.ndarray) -&gt; list[Face]:
+        size = fit_size(frame, self.det_width)
+        if size != self.size:                  # 입력 크기가 바뀔 때만 다시 설정한다
+            self.net.setInputSize(size)
+            self.size = size
+        _, out = self.net.detect(shrink(frame, size))
+        if out is None:                        # 얼굴이 없으면 None이 온다
+            return []
+        out = out.copy()
+        out[:, 0:14:2] *= frame.shape[1] / size[0]   # x, w, 랜드마크 x
+        out[:, 1:14:2] *= frame.shape[0] / size[1]   # y, h, 랜드마크 y
+        xy = np.rint(out[:, :14]).astype(np.int32)
+        return [Face(r[:4], r[4:].reshape(5, 2), float(s)) for r, s in zip(xy, out[:, 14])]
+
+
+class Haar:
+    name = "haar"
+
+    def __init__(self, det_width: int, score: float) -&gt; None:
+        path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        self.cc = cv2.CascadeClassifier(path)
+        if self.cc.empty():
+            raise RuntimeError(f"cascade 파일을 읽지 못했다: {path}")
+        self.det_width = det_width             # score는 쓰지 않는다. Haar는 점수가 없다
+
+    def detect(self, frame: np.ndarray) -&gt; list[Face]:
+        size = fit_size(frame, self.det_width)
+        gray = cv2.cvtColor(shrink(frame, size), cv2.COLOR_BGR2GRAY)
+        rects = self.cc.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+        if len(rects) == 0:                    # 없으면 빈 tuple이 온다
+            return []
+        sx, sy = frame.shape[1] / size[0], frame.shape[0] / size[1]
+        boxes = np.rint(rects * np.array([sx, sy, sx, sy])).astype(np.int32)  # (N, 4) * (4,)
+        return [Face(b, np.empty((0, 2), np.int32), -1.0) for b in boxes]
+
+
+def draw_faces(img: np.ndarray, faces: list[Face]) -&gt; None:
+    for f in faces:
+        x, y, w, h = map(int, f.box)
+        cv2.rectangle(img, (x, y), (x + w, y + h), GREEN, 2)
+        if f.score &gt;= 0:
+            cv2.putText(img, f"{f.score:.2f}", (x, max(y - 8, 16)), FONT, 0.6, GREEN, 2, cv2.LINE_AA)
+        for (mx, my), color in zip(f.marks, MARK_COLORS):
+            cv2.circle(img, (int(mx), int(my)), 3, color, cv2.FILLED)
+
+
+def draw_overlay(img: np.ndarray, timer: StageTimer, det: YuNet | Haar, n: int) -&gt; None:
+    text = (f"{det.name} {det.det_width}px | FPS {timer.fps():4.1f}"
+            f" | detect {timer.mean('detect'):5.1f} ms | faces {n}")
+    (tw, th), base = cv2.getTextSize(text, FONT, 0.7, 2)
+    cv2.rectangle(img, (0, 0), (tw + 16, th + base + 14), (0, 0, 0), cv2.FILLED)
+    cv2.putText(img, text, (8, th + 7), FONT, 0.7, GREEN, 2, cv2.LINE_AA)
+
+
+def run(cap: cv2.VideoCapture, det: YuNet | Haar,
+        frames: int) -&gt; tuple[StageTimer, tuple[int, ...], list[int]]:
+    timer = StageTimer(keep=max(frames, 1))
+    counts: list[int] = []
+    shape: tuple[int, ...] = ()
+    count = fails = 0
+    prev: float | None = None
+    while count &lt; WARMUP + frames:
+        now = time.perf_counter()
+        if prev is not None:
+            timer.add("loop", (now - prev) * 1000)
+        prev = now
+        if count == WARMUP:
+            timer.reset()                      # 워밍업 기록을 버린다
+            counts.clear()
+
+        with timer.measure("read"):
+            ok, frame = cap.read()
+        if not ok:
+            fails += 1
+            if fails &gt;= MAX_FAILS:
+                raise RuntimeError("프레임을 연속으로 읽지 못했다")
+            continue
+        fails = 0
+        shape = frame.shape
+
+        with timer.measure("prep"):
+            view = cv2.flip(frame, 1)          # 뒤집은 뒤 검출하므로 박스를 그대로 그린다
+        with timer.measure("detect"):
+            faces = det.detect(view)           # 축소 시간이 이 안에 들어 있다
+        with timer.measure("draw"):
+            draw_faces(view, faces)
+            draw_overlay(view, timer, det, len(faces))
+        with timer.measure("show"):
+            cv2.imshow("day07", view)
+            key = cv2.waitKey(1) &amp; 0xFF
+        counts.append(len(faces))
+        count += 1
+        if key in (ord("q"), 27):
+            break
+    return timer, shape, counts
+
+
+def report(timer: StageTimer, shape: tuple[int, ...], counts: list[int],
+           det: YuNet | Haar, cam_fps: float) -&gt; None:
+    s = timer.summary()
+    if not counts or any(k not in s for k in (*STAGES, "loop")):
+        print("측정한 프레임이 없다. 워밍업 전에 끝냈는지 확인할 것")
+        return
+    print(f"\nframe {shape} | {det.name} {det.det_width}px | camera {cam_fps:.1f} FPS")
+    print(f"{'stage':&lt;8}{'n':&gt;5}{'mean':&gt;8}{'p50':&gt;8}{'p95':&gt;8}{'max':&gt;8}  (ms)")
+    for name in (*STAGES, "loop"):
+        v = s[name]
+        print(f"{name:&lt;8}{v['n']:&gt;5}{v['mean']:&gt;8.1f}{v['p50']:&gt;8.1f}"
+              f"{v['p95']:&gt;8.1f}{v['max']:&gt;8.1f}")
+
+    fps = 1000 / s["loop"]["mean"]
+    hit = sum(c &gt; 0 for c in counts) / len(counts)
+    print(f"측정 FPS {fps:.1f} | 얼굴이 잡힌 프레임 {hit:.0%} | 프레임당 {np.mean(counts):.2f}개")
+    pred = 0.0
+    if cam_fps &gt; 0:
+        period = 1000 / cam_fps
+        busy = sum(s[k]["mean"] for k in STAGES[1:])   # read 제외
+        ticks = int(busy // period) + 1
+        pred = cam_fps / ticks
+        print(f"예측 FPS {pred:.1f} (read 제외 {busy:.1f} ms, 주기 {period:.1f} ms x {ticks})")
+
+    CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not CSV_PATH.exists()
+    with CSV_PATH.open("a", newline="") as f:
+        w = csv.writer(f)
+        if is_new:
+            w.writerow(["detector", "det_width", "frame", "fps", "pred_fps",
+                        "detect_p50", "detect_p95", "loop_p95", "hit_rate"])
+        w.writerow([det.name, det.det_width, f"{shape[1]}x{shape[0]}", f"{fps:.1f}",
+                    f"{pred:.1f}", f"{s['detect']['p50']:.2f}", f"{s['detect']['p95']:.2f}",
+                    f"{s['loop']['p95']:.2f}", f"{hit:.2f}"])
+
+
+def parse_args() -&gt; argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument("--camera", type=int, default=0)
+    p.add_argument("--width", type=int, default=1280)
+    p.add_argument("--height", type=int, default=720)
+    p.add_argument("--fps", type=float, default=30)
+    p.add_argument("--frames", type=int, default=300, help="측정할 프레임 수")
+    p.add_argument("--det", choices=("yunet", "haar"), default="yunet")
+    p.add_argument("--det-width", type=int, default=320, help="검출기 입력 가로 크기")
+    p.add_argument("--score", type=float, default=0.9, help="YuNet 점수 임계값")
+    return p.parse_args()
+
+
+def main() -&gt; None:
+    args = parse_args()
+    if args.det == "yunet":
+        det: YuNet | Haar = YuNet(args.det_width, args.score)
+    else:
+        det = Haar(args.det_width, args.score)
+    cap = open_camera(args)                    # Day 6: 열기 실패면 RuntimeError
+    try:
+        cam_fps = cap.get(cv2.CAP_PROP_FPS)
+        timer, shape, counts = run(cap, det, args.frames)
+    finally:                                   # 예외가 나도 카메라를 닫는다
+        cap.release()
+        cv2.destroyAllWindows()
+    report(timer, shape, counts, det, cam_fps)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day07/face_box.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, 숫자는 환경마다 다르다)<pre><code>frame (720, 1280, 3) | yunet 320px | camera 30.0 FPS
+stage       n    mean     p50     p95     max  (ms)
+read      300    2x.x    2x.x    3x.x    3x.x
+prep      300     0.x     0.x     0.x     x.x
+detect    300     x.x     x.x     x.x     x.x
+draw      300     0.x     0.x     0.x     x.x
+show      300     x.x     x.x     x.x     x.x
+loop      299    33.x    33.x    3x.x    3x.x
+측정 FPS 30.0 | 얼굴이 잡힌 프레임 9x% | 프레임당 1.0x개
+예측 FPS 30.0 (read 제외 x.x ms, 주기 33.3 ms x 1)</code></pre></div>
+        <p>화면에 초록 박스, 점수, 랜드마크 다섯 점이 보여야 한다. 카메라에는 본인만 나오게 한다. 고개를 옆으로 돌리며 점수가 어떻게 떨어지는지, 얼굴을 손으로 반쯤 가리면 박스가 언제 사라지는지 본다. <code>detect</code>의 p95가 p50보다 훨씬 크면 첫 몇 프레임 뒤에도 가끔 늦는 반복이 있다는 뜻이다.</p></li>
+
+      <li><h3>입력 크기와 검출기별로 재기</h3>
+        <p>실행 전에 그림에서 본 계단을 떠올리며 예상 FPS를 먼저 적는다. 각 실행은 200프레임이라 7초 남짓 걸린다.</p>
+        <div class="code"><pre><code>for w in 160 320 640 1280; do
+  python labs/day07/face_box.py --det yunet --det-width $w --frames 200
+done
+for w in 320 640 1280; do
+  python labs/day07/face_box.py --det haar --det-width $w --frames 200
+done
+column -s, -t runs/day07/results.csv</code></pre></div>
+        <table class="rec">
+          <thead><tr><th>검출기</th><th>입력 폭</th><th>내 예상 FPS</th><th>측정 FPS</th><th>예측 FPS</th><th>detect p50 (ms)</th><th>detect p95 (ms)</th><th>loop p95 (ms)</th><th>얼굴 잡힌 비율</th></tr></thead>
+          <tbody>
+            <tr><td>yunet</td><td>160</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>yunet</td><td>320</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>yunet</td><td>640</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>yunet</td><td>1280</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>haar</td><td>320</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>haar</td><td>640</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>haar</td><td>1280</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+          </tbody>
+        </table>
+        <p>같은 자세로 재야 비교가 된다. 카메라와 거리를 50cm쯤으로 정하고 정면을 본다. 측정 FPS가 30 아래로 떨어진 줄이 있다면 그 줄의 <code>read 제외</code> 합이 33.3ms를 넘었는지 확인한다. 넘지 않았는데도 떨어졌다면 조명이 어두워 카메라가 노출 시간을 늘린 경우가 많다.</p></li>
+
+      <li><h3>결과물: 1주차 결과 문서</h3>
+        <p><code>labs/day07/RESULT.md</code>를 새로 만들어 아래 틀을 채운다. 저장소 루트의 <code>README.md</code>는 건드리지 않는다. 이 문서는 Day 69 포트폴리오 정리 때 그대로 쓴다.</p>
+        <div class="code"><span class="file">labs/day07/RESULT.md</span><pre><code># 1주차 결과: 웹캠 얼굴 박스 표시
+
+- 기간: Day 1 ~ Day 7
+- 환경: MacBook Pro M4 24GB, Python 3.12, OpenCV 4.x.x, 카메라 1280x720 @ 30FPS
+- 한 일: Day 6 캡처 루프에 YuNet·Haar 검출기를 넣고 입력 크기별 FPS와 검출률을 측정
+- 코드: labs/day06/meter.py, labs/day06/webcam_loop.py, labs/day07/face_box.py
+- 모델: face_detection_yunet_2023mar.onnx (opencv_zoo, MIT)
+
+## 측정 (runs/day07/results.csv)
+
+| 검출기 | 입력 폭 | 측정 FPS | 예측 FPS | detect p50 | detect p95 | 얼굴 잡힌 비율 |
+|---|---|---|---|---|---|---|
+| yunet | 320 |  |  |  |  |  |
+
+## 관찰
+
+1. 
+2. 
+3. 
+
+## 고를 설정과 이유
+
+- 
+
+## 회고
+
+- </code></pre></div></li>
+
+      <li><h3>회고</h3>
+        <p>RESULT.md의 회고 절에 한두 줄씩 답한다.</p>
+        <ol>
+          <li>이번 주 코드 중 C++로 쓸 때보다 짧아진 곳은 어디이고, 반대로 눈에 보이지 않아 불안했던 것(배열 복사 여부, dtype, 예외가 나는 위치)은 무엇이었나?</li>
+          <li>내 예상 FPS와 측정 FPS가 가장 크게 어긋난 실행은 무엇이고, 어느 단계의 시간이 원인이었나? 예상할 때 무엇을 빠뜨렸나?</li>
+          <li>사진·휴대폰 화면 속 얼굴이나 무늬 오탐을 봤다면, 출입 통제나 화면 잠금 같은 보안 기능이 이 검출 결과만 믿을 때 어떤 일이 생기는가?</li>
+        </ol></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><b>임계값과 사진.</b> 휴대폰에 본인 얼굴 사진을 띄워 카메라 앞에 들고 <code>--score</code>를 0.9, 0.7, 0.5로 바꿔 돌린다. 실제 얼굴과 사진 속 얼굴의 점수를 각각 적고, 점수만으로 둘을 가를 수 있는지 한 줄로 쓴다.</li>
+        <li><b>세 프레임마다 검출.</b> Day 6 과제처럼 <code>count % 3 == 0</code>일 때만 <code>det.detect</code>를 부르고 나머지 프레임은 직전 <code>faces</code>를 다시 그린다. <code>--det haar --det-width 1280</code>에서 FPS와 p95를 원래와 비교하고, 고개를 빠르게 돌릴 때 박스가 얼마나 뒤처지는지 적는다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 1280×720 프레임을 320×180으로 줄여 YuNet에 넣었더니 첫 행이 <code>x=80, y=40, w=50, h=60</code>, 오른눈이 <code>(95, 62)</code>였다. 원본 프레임에 그릴 박스의 두 꼭짓점과 오른눈 좌표는?</p>
+        <details><summary>답 보기</summary>가로·세로 배율이 모두 4다. 박스는 <code>x=320, y=160, w=200, h=240</code>이므로 꼭짓점은 <code>(320, 160)</code>과 <code>(520, 400)</code>, 오른눈은 <code>(380, 248)</code>이다. w와 h도 배율을 곱해야 한다는 점, 그리고 <code>cv2.rectangle</code>에는 크기가 아니라 오른쪽 아래 점을 넘긴다는 점이 함정이다.</details></div>
+      <div class="q"><p>2. 벽에 붙은 사진 속 얼굴에 YuNet이 0.88점 박스를 쳤다. 검출기의 버그인가? 임계값을 0.9로 올리면 해결되는가?</p>
+        <details><summary>답 보기</summary>버그가 아니다. 검출기는 "이 영역이 얼굴 모양인가"에 답하도록 학습했고, 사진 속 얼굴은 얼굴 모양이 맞다. 임계값을 올리면 이 장면에서는 사라질 수 있지만 사진을 가까이 대면 점수가 다시 올라간다. 살아 있는 사람인지는 별도의 위조얼굴탐지(Day 43~)가 판단해야 한다.</details></div>
+      <div class="q"><p>3. Haar를 1280 입력으로 돌렸더니 <code>detect</code> p50이 32ms일 때는 30FPS였는데, 셔츠를 바꿔 입고 다시 재니 36ms가 되며 15FPS로 떨어졌다. 검출이 12% 느려졌을 뿐인데 FPS가 절반이 된 이유와 손쉬운 대책은?</p>
+        <details><summary>답 보기</summary>macOS 백엔드의 루프는 처리 시간이 카메라 주기(33.3ms)의 몇 배인지에 따라 계단으로 FPS가 정해진다. 나머지 단계 5ms 남짓을 더하면 합계가 33.3ms를 넘어 한 프레임을 놓치고 주기가 66.7ms가 된다. Haar는 배경 무늬가 복잡할수록 통과하는 후보 창이 늘어 시간이 변한다. 입력 폭을 640으로 줄이거나 <code>minSize</code>를 키워 훑는 창 수를 줄이면 다시 한 주기 안에 들어온다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.opencv.org/4.x/df/d20/classcv_1_1FaceDetectorYN.html">OpenCV 문서: cv::FaceDetectorYN 클래스</a></li>
+      <li><a href="https://docs.opencv.org/4.x/d0/dd4/tutorial_dnn_face.html">OpenCV 튜토리얼: DNN-based Face Detection And Recognition (출력 열 순서 표)</a></li>
+      <li><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet">opencv_zoo: YuNet 모델 페이지 (파일, 라이선스, 벤치마크)</a></li>
+      <li><a href="https://docs.opencv.org/4.x/db/d28/tutorial_cascade_classifier.html">OpenCV 튜토리얼: Cascade Classifier (Haar 방식 설명)</a></li>
+    </ul>
+    <p class="license">라이선스: YuNet 모델과 opencv_zoo 코드는 MIT라 상용 사용이 가능하다. 다만 학습에 쓴 데이터셋(WIDER FACE)의 이용 조건은 모델 라이선스와 별개이므로 제품에 넣기 전에 따로 확인한다. Haar cascade XML은 OpenCV에 포함된 Intel 라이선스(BSD 계열)다. 카메라에는 본인만 나오게 하고 영상은 저장하지 않는다. 사진 공격 실험도 본인 사진만 쓴다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 8. 딥러닝 개념 지도: 오늘 블랙박스로 쓴 detect() 안의 신경망이 무엇을 어떻게 배우는지 손실과 경사하강법으로 연다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const FW=1280,FH=720,S=0.5,K=0.12,PERIOD=1000/30,X0=14,PX=6;
+const W=[160,240,320,480,640,960,1280];
+const TM={yunet:{a:0.5,b:1.6e-5},haar:{a:1.5,b:4.0e-5}};
+const FIX={conv:2,prep:0.5,resize:0.4,draw:0.3,show:3};
+const LM=[[0.32,0.42],[0.68,0.42],[0.5,0.6],[0.36,0.78],[0.64,0.78]];
+const C=[
+ {id:'me',name:'정면 얼굴 (본인)',x:540,y:170,w:210,h:270,s:0.95,haar:'yes',lm:LM,note:'가까이 있는 정면 얼굴이다. 입력을 160까지 줄여도 검출기 입력에서 폭이 26px을 넘어 두 검출기 모두 잡는다.'},
+ {id:'photo',name:'벽에 걸린 사진 속 얼굴',x:150,y:115,w:64,h:84,s:0.88,haar:'yes',lm:LM,note:'멀리 있는 작은 얼굴이라 입력을 줄이면 가장 먼저 사라진다. 검출기는 사진인지 살아 있는 사람인지 구분하지 않는다. 이 문제는 Day 43 위조얼굴탐지에서 다룬다.'},
+ {id:'side',name:'옆으로 돌린 얼굴',x:982,y:225,w:116,h:155,s:0.74,haar:'no',lm:[[0.22,0.42],[0.46,0.42],[0.1,0.6],[0.24,0.78],[0.42,0.78]],note:'옆얼굴은 YuNet 점수가 낮게 나온다. Haar의 frontalface cascade는 정면 얼굴로 학습해 옆얼굴을 잡지 못한다.'},
+ {id:'pat',name:'커튼 무늬',x:70,y:380,w:74,h:84,s:0.58,haar:'fp',lm:[[0.3,0.3],[0.7,0.3],[0.5,0.5],[0.32,0.72],[0.68,0.72]],note:'점 두 개와 곡선이 얼굴처럼 보이는 무늬다. 얼굴이 아니므로 검출 안 됨이 맞는 답이고, 박스가 그려지면 오탐이다.'}
+];
+const ST=[
+ {id:'env',day:'Day 1',t:'환경',seg:''},
+ {id:'read',day:'Day 6',t:'read',seg:'conv'},
+ {id:'flip',day:'Day 5',t:'flip',seg:'prep'},
+ {id:'resize',day:'Day 5',t:'resize',seg:'resize'},
+ {id:'detect',day:'Day 7',t:'detect',seg:'det'},
+ {id:'cols',day:'Day 3·4',t:'N×15',seg:''},
+ {id:'face',day:'Day 2',t:'Face',seg:''},
+ {id:'draw',day:'Day 5',t:'draw',seg:'draw'},
+ {id:'show',day:'Day 6·2',t:'show·측정',seg:'show'}
+];
+const LBL={ok:'박스로 그림',low:'임계값 아래라 버림',miss:'검출 안 됨'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let kind='yunet',wi=2,th=0.70,sel={type:'stage',id:'detect'};
+
+const sizes=()=>{const w=W[wi];return{w,h:Math.round(FH*w/FW),r:w/FW}};
+function timing(){
+  const {w,h}=sizes(),t=TM[kind],det=t.a+t.b*w*h;
+  const segs=[['conv','변환',FIX.conv],['prep','반전',FIX.prep],['resize','축소',w<FW?FIX.resize:0],['det','검출',det],['draw','그리기',FIX.draw],['show','표시',FIX.show]];
+  const busy=segs.reduce((a,s)=>a+s[2],0),ticks=Math.floor(busy/PERIOD)+1;
+  return{segs,busy,ticks,fps:30/ticks,det};
+}
+function evalCand(c){
+  const {w,r}=sizes(),wd=c.w*r;
+  if(kind==='yunet'){
+    if(wd<10)return{st:'miss',wd,s:null,why:`검출기 입력에서 폭이 ${wd.toFixed(1)}px이다. 이 그림은 10px보다 작으면 놓친다고 가정한 예시다.`};
+    const s=Math.max(0,c.s-Math.max(0,20-wd)*0.025);
+    const ok=s>=th;
+    return{st:ok?'ok':'low',wd,s,why:(ok?`점수 ${s.toFixed(2)} ≥ 임계값 ${th.toFixed(2)}`:`점수 ${s.toFixed(2)} < 임계값 ${th.toFixed(2)}`)+(wd<20?`. 입력에서 ${wd.toFixed(1)}px로 작아 점수가 깎였다(예시 규칙: 20px 아래에서 1px당 0.025).`:'.')};
+  }
+  if(c.haar==='no')return{st:'miss',wd,s:null,why:'정면 얼굴 cascade에는 옆얼굴 특징이 없다.'};
+  if(c.haar==='fp'&&w<480)return{st:'miss',wd,s:null,why:'입력이 작아 무늬가 뭉개져 오탐이 나지 않는다(예시).'};
+  if(wd<24)return{st:'miss',wd,s:null,why:`minSize 24px보다 작다(입력에서 ${wd.toFixed(1)}px).`};
+  return{st:'ok',wd,s:null,why:c.haar==='fp'?'입력이 커지면 무늬의 명암 패턴이 Haar 특징과 맞아 오탐이 된다(예시).':'겹친 후보가 minNeighbors 5개 이상 모여 박스로 인정됐다.'};
+}
+function detRow(c){
+  const {r}=sizes(),v=[c.x,c.y,c.w,c.h];
+  c.lm.forEach(([a,b])=>v.push(c.x+a*c.w,c.y+b*c.h));
+  return v.map(x=>x*r);
+}
+
+/* 정적 그림: 장면, 후보 박스, 단계 칸 */
+let scene=`<g class="scene" aria-hidden="true"><rect class="bgr" x="0" y="0" width="640" height="360"/>`;
+for(let x=6;x<120;x+=12)scene+=`<line class="cur" x1="${x}" y1="140" x2="${x}" y2="300"/>`;
+scene+=`<rect class="pf" x="62" y="45" width="58" height="67"/>`+
+ `<circle class="pt" cx="46" cy="203" r="4"/><circle class="pt" cx="61" cy="203" r="4"/><path class="ptl" d="M46 219 Q53.5 226 61 219"/>`+
+ `<g class="ppl"><ellipse cx="91" cy="78" rx="15" ry="20"/><path d="M70 112 Q75 99 91 97 Q107 99 112 112Z"/>`+
+ `<path d="M200 300 Q215 245 322 232 Q430 245 445 300Z"/><ellipse cx="322.5" cy="152.5" rx="50" ry="66"/>`+
+ `<path d="M462 300 Q472 215 522 205 Q570 215 580 300Z"/><ellipse cx="522" cy="151" rx="28" ry="38"/><circle cx="495" cy="157" r="6"/></g>`+
+ `<rect class="desk" x="0" y="300" width="640" height="60"/></g>`;
+const candSvg=C.map(c=>{
+  const x=c.x*S,y=c.y*S,w=c.w*S,h=c.h*S;
+  const mk=c.lm.map(([a,b])=>`<circle class="mk" cx="${(x+a*w).toFixed(1)}" cy="${(y+b*h).toFixed(1)}" r="2.5"/>`).join('');
+  return `<g class="cand" data-id="${c.id}" tabindex="0" role="button" aria-label="${esc(c.name)}"><rect class="b" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/><g class="mks">${mk}</g><text x="${x}" y="${y-5}"></text></g>`;
+}).join('');
+const CW=66,GAP=3,CX0=11,CY=372;
+let chips=`<line class="lnk" x1="${CX0}" y1="${CY+23}" x2="${CX0+ST.length*(CW+GAP)-GAP}" y2="${CY+23}"/>`;
+ST.forEach((s,i)=>{
+  const x=CX0+i*(CW+GAP);
+  chips+=`<g class="chip" data-id="${s.id}" tabindex="0" role="button" aria-label="${esc(s.day+' '+s.t+' 단계')}"><rect x="${x}" y="${CY}" width="${CW}" height="46" rx="4"/><text class="d" x="${x+CW/2}" y="${CY+17}" text-anchor="middle">${esc(s.day)}</text><text class="t" x="${x+CW/2}" y="${CY+35}" text-anchor="middle">${esc(s.t)}</text></g>`;
+});
+const svg=document.getElementById('fig');
+svg.innerHTML=scene+candSvg+`<g id="inset" class="inset" aria-hidden="true"></g>`+chips+`<g id="bar" aria-hidden="true"></g>`;
+const G={};
+svg.querySelectorAll('.cand').forEach(el=>{G[el.dataset.id]={el,tx:el.querySelector('text'),mk:el.querySelector('.mks')}});
+const chipEls=[...svg.querySelectorAll('.chip')];
+const insetG=document.getElementById('inset'),barG=document.getElementById('bar');
+const det=document.getElementById('det'),now=document.getElementById('now');
+const wIn=document.getElementById('wIn'),wOut=document.getElementById('wOut');
+const thIn=document.getElementById('thIn'),thOut=document.getElementById('thOut');
+
+function stageHtml(id){
+  const {w,h}=sizes(),tm=timing(),y=kind==='yunet',st=ST.find(s=>s.id===id);
+  const pct=(w*h/(FW*FH)*100).toFixed(1),sx=(FW/w).toFixed(2),sy=(FH/h).toFixed(2);
+  const I={
+    env:{mod:'.venv · opencv-python',d:'Day 1에서 만든 가상환경이다. FaceDetectorYN 클래스와 Haar cascade XML은 opencv-python 휠 안에 들어 있고, 따로 받는 것은 YuNet ONNX 파일 하나(약 230KB)다. 모델은 Git에서 빠지는 models/에 둔다.',c:'python -c "import cv2; print(cv2.__version__)"',p:'opencv_zoo는 2023mar 모델에 OpenCV 4.8 이상을 쓰라고 안내한다. 낮은 버전이면 모델 로드에서 막힌다.'},
+    read:{mod:'ok, frame = cap.read()',d:`(720, 1280, 3) uint8 BGR 배열이 온다. macOS 백엔드는 다음 프레임이 올 때까지 기다리므로 Day 6의 계단 규칙이 그대로 적용된다. read 안의 변환 ${FIX.conv}ms는 Day 6과 같은 예시 값이다.`,c:'frame.shape, frame.dtype',p:'ok가 False면 frame을 쓰지 않는다. 연속 실패 횟수를 세어 끝낸다.'},
+    flip:{mod:'view = cv2.flip(frame, 1)',d:'좌우를 뒤집은 새 배열을 만든다. 검출 전에 뒤집으면 검출 좌표를 그대로 화면에 그린다. 검출 뒤에 뒤집으면 x를 W − x − w로 다시 계산해야 한다.',c:'np.shares_memory(view, frame)  # False',p:''},
+    resize:{mod:w<FW?`cv2.resize(view, (${w}, ${h}), interpolation=cv2.INTER_AREA)`:'축소하지 않음 (원본 그대로)',d:`가로 ${FW}을 ${w}로 맞추면 화소 수는 원본의 ${pct}%가 된다. 검출 시간은 대체로 화소 수를 따라간다. 줄일 때는 Day 5에서 본 INTER_AREA를 쓴다.`,c:'small.shape',p:'세로는 비율을 지켜 계산한다. 비율이 바뀌면 얼굴이 납작해져 점수가 떨어진다.'},
+    detect:y?{mod:`net.setInputSize((${w}, ${h})) · net.detect(small)`,d:`작은 CNN이 ${w}×${h} 입력에서 얼굴 후보를 찾고 내부에서 NMS까지 마친다. 이 그림의 검출 ${tm.det.toFixed(1)}ms는 화소 수에 비례하게 만든 예시다. 내 값은 실습 4에서 잰다.`,c:'retval, faces = net.detect(small)',p:'얼굴이 없으면 faces가 빈 배열이 아니라 None이다. 입력 크기가 바뀌면 setInputSize를 다시 불러야 한다.'}
+      :{mod:'cc.detectMultiScale(gray, 1.1, 5, minSize=(24, 24))',d:`그레이 영상 위를 창 크기를 1.1배씩 키우며 훑는다. 화소 수와 크기 단계만큼 일이 늘어 큰 입력에서 느려진다. ${tm.det.toFixed(1)}ms는 예시 값이다.`,c:'gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)',p:'점수가 없어 임계값 슬라이더가 듣지 않는다. 오탐을 줄이려면 minNeighbors를 올린다.'},
+    cols:y?{mod:'out[:, 0:14:2] *= sx · out[:, 1:14:2] *= sy',d:`(N, 15) float32, 행 하나가 얼굴 하나다. 좌표가 검출기 입력 기준이므로 x가 든 짝수 열에 ${sx}, y가 든 홀수 열에 ${sy}를 곱해 원본으로 되돌린다. 스칼라 하나가 열 7개에 퍼지는 브로드캐스팅이다.`,c:'faces.shape, faces.strides  # (N, 15), (60, 4)',p:'detect가 돌려준 배열을 바로 고치지 말고 copy()한 뒤 고친다.'}
+      :{mod:'rects * np.array([sx, sy, sx, sy])',d:`(N, 4) int32 배열이다. 모양이 (4,)인 배율 배열을 곱하면 Day 3 규칙대로 모든 행에 퍼진다. 배율은 x·w에 ${sx}, y·h에 ${sy}다.`,c:'rects.shape, rects.dtype',p:'얼굴이 없으면 빈 tuple이 온다. len(rects) == 0으로 검사한다.'},
+    face:{mod:'@dataclass class Face: box, marks, score',d:'numpy 행을 이름 있는 필드로 바꾼다. C++ struct와 같다. YuNet과 Haar가 같은 Face 목록을 돌려주므로 그리기 코드는 어떤 검출기인지 모른다.',c:'faces[0].box, faces[0].score',p:'Haar는 랜드마크가 없어 marks가 (0, 2) 빈 배열, score가 -1.0이다.'},
+    draw:{mod:'cv2.rectangle · cv2.putText · cv2.circle',d:'Day 5의 그리기 함수로 view 배열을 직접 고친다. 박스는 (x, y)와 (x + w, y + h) 두 점으로 넘긴다. 랜드마크는 점 다섯 개를 색을 달리해 찍는다.',c:'x, y, w, h = map(int, f.box)',p:'좌표는 Python int로 바꿔 넘긴다. 크기(w, h)를 오른쪽 아래 점으로 착각하기 쉽다.'},
+    show:{mod:'with timer.measure("show"): imshow · waitKey(1)',d:`Day 6의 StageTimer(Day 2 컨텍스트 매니저)가 단계마다 시간을 잰다. read를 뺀 합이 ${tm.busy.toFixed(1)}ms면 주기 ${PERIOD.toFixed(1)}ms의 ${tm.ticks}배를 기다려 ${tm.fps.toFixed(1)}FPS가 된다.`,c:'runs/day07/results.csv',p:'try/finally로 release()를 보장한다. 창에 초점이 있어야 q가 먹는다.'}
+  };
+  const o=I[id];
+  return `<h2>${esc(st.day)} · ${esc(st.t)}</h2><div class="mod"><code>${esc(o.mod)}</code></div><dl><dt>하는 일</dt><dd>${esc(o.d)}</dd><dt>확인</dt><dd><code>${esc(o.c)}</code></dd>`+(o.p?`<dt>주의</dt><dd class="hook">${esc(o.p)}</dd>`:'')+`</dl>`;
+}
+function boxHtml(c){
+  const e=evalCand(c),{w,h,r}=sizes(),sx=FW/w,sy=FH/h;
+  let dl=`<dt>상태</dt><dd>${esc(LBL[e.st])}</dd><dt>검출기 입력에서 크기</dt><dd>${(c.w*r).toFixed(1)} × ${(c.h*r).toFixed(1)} px (입력 ${w}×${h})</dd>`;
+  if(e.st!=='miss'){
+    if(kind==='yunet'){
+      const v=detRow(c),back=v.slice(0,4).map((x,i)=>Math.round(x*(i%2?sy:sx)));
+      dl+=`<dt>detect가 낸 행 (입력 좌표, 15열)</dt><dd><code>[${v.map(x=>x.toFixed(1)).join(', ')}, ${e.s.toFixed(2)}]</code></dd>`+
+          `<dt>x열 ×${sx.toFixed(2)}, y열 ×${sy.toFixed(2)} 뒤 박스</dt><dd><code>[${back.join(', ')}]</code> (원본 ${FW}×${FH} 좌표)</dd>`;
+    }else{
+      const v=[c.x,c.y,c.w,c.h].map(x=>Math.round(x*r));
+      dl+=`<dt>detectMultiScale가 낸 행 (입력 좌표, 4열)</dt><dd><code>[${v.join(', ')}]</code> 점수 없음</dd>`+
+          `<dt>×[${sx.toFixed(2)}, ${sy.toFixed(2)}, ${sx.toFixed(2)}, ${sy.toFixed(2)}] 뒤 박스</dt><dd><code>[${v.map((x,i)=>Math.round(x*(i%2?sy:sx))).join(', ')}]</code> (정수로 반올림된 뒤 곱해 원래 값과 조금 다를 수 있다)</dd>`;
+    }
+  }
+  dl+=`<dt>판정</dt><dd>${esc(e.why)}</dd><dt>설명</dt><dd>${esc(c.note)}</dd>`;
+  return `<h2>${esc(c.name)}</h2><div class="mod">${kind==='yunet'?'YuNet':'Haar cascade'} · ${esc(LBL[e.st])}</div><dl>${dl}</dl>`;
+}
+
+function update(){
+  const {w,h,r}=sizes(),tm=timing();
+  wOut.textContent=`${w}×${h}`;wIn.setAttribute('aria-valuetext',`${w}×${h}`);
+  thOut.textContent=kind==='haar'?'Haar는 점수 없음':th.toFixed(2);
+  thIn.disabled=kind==='haar';
+  let n=0,ib='';
+  const iw=w*K,ih=h*K,ix=640-8-iw,iy=360-8-ih;
+  C.forEach(c=>{
+    const e=evalCand(c),g=G[c.id];
+    if(e.st==='ok'){
+      n++;
+      ib+=`<rect class="ib" x="${(ix+c.x*r*K).toFixed(1)}" y="${(iy+c.y*r*K).toFixed(1)}" width="${Math.max(1,c.w*r*K).toFixed(1)}" height="${Math.max(1,c.h*r*K).toFixed(1)}"/>`;
+    }
+    g.el.setAttribute('class',`cand ${e.st}${sel.type==='box'&&sel.id===c.id?' sel':''}`);
+    g.tx.textContent=e.st==='miss'?'검출 안 됨':(e.s==null?'검출':e.s.toFixed(2));
+    g.mk.style.display=(kind==='yunet'&&e.st==='ok')?'':'none';
+    g.el.setAttribute('aria-label',`${c.name}: ${LBL[e.st]}`);
+  });
+  insetG.innerHTML=`<rect class="fr" x="${ix.toFixed(1)}" y="${iy.toFixed(1)}" width="${iw.toFixed(1)}" height="${ih.toFixed(1)}"/>${ib}<text x="${(ix+iw).toFixed(1)}" y="${(iy-5).toFixed(1)}" text-anchor="end">검출기 입력 ${w}×${h}</text>`;
+
+  const hi=sel.type==='stage'?ST.find(s=>s.id===sel.id).seg:'det';
+  let b=`<text class="tl" x="${X0}" y="433">한 반복의 시간 · 카메라 30FPS, 점선 세로줄은 다음 프레임이 도착하는 시각</text>`;
+  let x=X0;
+  tm.segs.forEach(([k,lab,ms],i)=>{
+    if(ms<=0)return;
+    const sw=ms*PX;
+    b+=`<rect class="seg s-${k}${i%2?' alt':''}${hi===k?' hi':''}" x="${x.toFixed(1)}" y="442" width="${sw.toFixed(1)}" height="22"/>`;
+    if(k==='det'&&sw>44)b+=`<text class="segw" x="${(x+sw/2).toFixed(1)}" y="457" text-anchor="middle">검출 ${ms.toFixed(1)}</text>`;
+    x+=sw;
+  });
+  const end=X0+tm.ticks*PERIOD*PX;
+  b+=`<rect class="wait" x="${x.toFixed(1)}" y="442" width="${Math.max(0,end-x).toFixed(1)}" height="22"/>`;
+  for(let k=1;k<=3;k++){
+    const lx=(X0+k*PERIOD*PX).toFixed(1);
+    b+=`<line class="tick" x1="${lx}" y1="437" x2="${lx}" y2="470"/><text class="tl" x="${lx}" y="481" text-anchor="middle">${(k*PERIOD).toFixed(1)} ms</text>`;
+  }
+  b+=`<text class="segl" x="${X0}" y="498">read 제외 합계 ${tm.busy.toFixed(1)} ms → ${tm.ticks}주기 → 표시 ${tm.fps.toFixed(1)} FPS · 회색은 변환·반전·축소·그리기·표시 (예시 값)</text>`;
+  barG.innerHTML=b;
+
+  chipEls.forEach(el=>el.classList.toggle('sel',sel.type==='stage'&&el.dataset.id===sel.id));
+  now.innerHTML=`<span>${kind==='yunet'?'YuNet':'Haar'}</span>입력 ${w}×${h} · 검출 ${tm.det.toFixed(1)} ms(예시) · 박스 ${n}개 · 표시 ${tm.fps.toFixed(1)} FPS`;
+  det.innerHTML=sel.type==='box'?boxHtml(C.find(c=>c.id===sel.id)):stageHtml(sel.id);
+}
+
+const onKey=(el,fn)=>{el.addEventListener('click',fn);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}})};
+chipEls.forEach(el=>onKey(el,()=>{sel={type:'stage',id:el.dataset.id};update()}));
+svg.querySelectorAll('.cand').forEach(el=>onKey(el,()=>{sel={type:'box',id:el.dataset.id};update()}));
+document.getElementById('kinds').addEventListener('click',e=>{
+  const bt=e.target.closest('button');if(!bt)return;
+  kind=bt.dataset.k;
+  document.querySelectorAll('#kinds button').forEach(x=>x.setAttribute('aria-pressed',String(x===bt)));
+  update();
+});
+wIn.addEventListener('input',()=>{wi=+wIn.value;update()});
+thIn.addEventListener('input',()=>{th=+thIn.value;update()});
+const step=d=>{
+  let i=sel.type==='stage'?ST.findIndex(s=>s.id===sel.id):(d>0?-1:ST.length);
+  i=Math.max(0,Math.min(ST.length-1,i+d));
+  sel={type:'stage',id:ST[i].id};update();
+};
+document.getElementById('prev').addEventListener('click',()=>step(-1));
+document.getElementById('next').addEventListener('click',()=>step(1));
+update();
+}
+</script>
+</body>
+</html>
