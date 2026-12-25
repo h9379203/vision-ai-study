@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 8. 딥러닝 개념 지도 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 학습 루프와 손실 곡선 그림 */
+#dia{max-width:640px}
+#dia text{fill:var(--ink)}
+.bx,.pt,.bestg{cursor:pointer}
+.bx rect{fill:var(--u);stroke:var(--line);stroke-width:1.5}
+.bx .t{font-size:16px;font-weight:600}
+.bx .v{font-size:13px;fill:var(--mut)!important}
+.bx.sel rect{stroke:var(--ac);stroke-width:3}
+.ah{fill:var(--mut)}
+.ar{fill:none;stroke:var(--mut);stroke-width:1.5}
+.sm{font-size:13px;fill:var(--mut)!important}
+.leg{font-size:14px;font-weight:600}
+.cac{fill:var(--ac)!important}
+.cac2{fill:var(--ac2)!important}
+.frame{fill:none;stroke:var(--line);stroke-width:1.5}
+.grid{stroke:var(--line);stroke-width:1}
+.truth{fill:none;stroke:var(--mut);stroke-width:1.5;stroke-dasharray:5 5}
+.model{fill:none;stroke:var(--ink);stroke-width:3;stroke-linejoin:round}
+.res{stroke:var(--ac);stroke-width:1.5;opacity:.65}
+.hit{fill:transparent}
+.pt.tr .m{fill:var(--ac);stroke:var(--bg);stroke-width:1.5}
+.pt.va .m{fill:var(--bg);stroke:var(--ac2);stroke-width:2.5}
+.pt.sel .m{stroke:var(--ink);stroke-width:3}
+.lt,.lv{fill:none;stroke-width:2.5;stroke-linejoin:round}
+.lt{stroke:var(--ac)}.lv{stroke:var(--ac2)}
+.ghost{opacity:.28;stroke-width:1.5}
+.cur{stroke:var(--ink);stroke-width:1.5}
+.bestl{stroke:var(--ac2);stroke-width:1.5;stroke-dasharray:4 4}
+.bestg.sel .bestl{stroke-width:3;stroke-dasharray:none}
+.dt{fill:var(--ac);stroke:var(--bg);stroke-width:1.5}
+.dv{fill:var(--ac2);stroke:var(--bg);stroke-width:1.5}
+.split{display:flex;gap:4px;margin:6px 0 22px;max-width:900px;color:#fff;font-weight:600;font-size:15px}
+.split span{padding:12px;border-radius:3px;background:var(--ac)}
+.split span:nth-child(2){background:var(--ac2)}
+.split span:nth-child(3){background:var(--k);color:var(--kt)}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 8 / 70 · 2주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 8 · 딥러닝 개념 지도</p>
+  <h1>학습은 손실을 낮추는 네 단계의 반복이고, 멈출 때는 검증 데이터가 정한다</h1>
+  <p class="lead"><b>재생</b>을 누르면 작은 신경망이 학습 점에 곡선을 맞춰 가고, 아래에 학습 손실과 검증 손실이 따로 그려진다. 학습률과 뉴런 수를 바꾸면 느린 학습, 과적합, 발산이 나타나며, 네 단계 칸이나 점을 누르면 그 순간의 실제 계산값이 오른쪽에 나온다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>순전파 → 손실 → 역전파 → 갱신 네 단계를 숫자로 따라간다</li>
+      <li>학습·검증·테스트 데이터를 왜 나누고 언제 쓰는지 설명한다</li>
+      <li>numpy만으로 2층 신경망을 학습시키고 손실 곡선을 읽는다</li></ul></li>
+    <li><span class="lab">예상 시간</span>75분</li>
+    <li><span class="lab">준비물</span>Day 1에서 만든 <code>.venv</code>(numpy, opencv-python). 추가 설치와 다운로드는 없음</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="hs" role="group" aria-label="숨은 뉴런 수">
+      <button data-h="3" aria-pressed="false">뉴런 3개</button>
+      <button data-h="24" aria-pressed="true">뉴런 24개</button>
+    </div>
+    <label class="slider"><span>학습률 <output id="lro"></output></span>
+      <input type="range" id="lr" min="-3" max="0.7" step="0.1" value="-0.5" aria-label="학습률, 로그 눈금"></label>
+    <label class="slider"><span>학습 단계 <output id="sto"></output></span>
+      <input type="range" id="st" min="0" max="1" step="1" value="0" aria-label="학습 단계"></label>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전</button>
+      <button id="next">다음</button>
+      <button id="gobest">검증 손실 최저로</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 520 600" role="group" aria-label="위는 순전파, 손실, 역전파, 갱신의 네 단계 고리, 가운데는 학습 점과 검증 점 위에 그린 모델 곡선, 아래는 단계별 학습 손실과 검증 손실 곡선"></svg>
+      <figcaption>브라우저에서 실제로 3,000단계를 학습한 결과다. 데이터는 점선 함수에 잡음을 더한 예시이고, 과적합이 잘 보이도록 이웃한 학습 점과 검증 점의 잡음을 반대 방향으로 골랐다. 주황 세로선은 학습 점의 오차다. 아래 그래프는 두 축 모두 로그 눈금이며, 0.0001보다 작거나 10보다 큰 손실은 테두리에 붙여 그린다. 학습률이나 뉴런 수를 바꾸면 처음부터 다시 학습해 마지막 단계를 보여 준다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>신경망은 상수를 데이터로 정하는 함수다</h2>
+    <p class="sub">지금까지 쓴 프로그램에서는 사람이 임계값과 규칙을 정했다. 신경망에서는 사람이 함수의 모양만 정하고, 안에 들어갈 상수 수천~수억 개는 학습이 정한다. 어제 받은 <code>face_detection_yunet_2023mar.onnx</code>도 연산 순서와 그렇게 정해진 상수를 담은 파일이다.</p>
+    <div class="bufs">
+      <div><div class="big">층</div><p>입력에 가중치를 곱하고 편향을 더한다. numpy로는 <code>x @ W + b</code> 한 줄, C++로는 이중 루프의 곱셈 누산이다.</p></div>
+      <div><div class="big">활성화 함수</div><p>층 사이에서 값을 꺾는다. ReLU는 <code>max(0, z)</code>다. 이것이 없으면 층을 아무리 쌓아도 행렬 하나로 합쳐져 직선(평면)밖에 표현하지 못한다.</p></div>
+      <div><div class="big">파라미터</div><p>학습으로 바뀌는 W와 b 전체. 층 수나 학습률처럼 사람이 정하는 값은 <b>하이퍼파라미터</b>라고 따로 부른다.</p></div>
+    </div>
+    <p class="note">위 그림의 신경망은 입력 1개, 숨은 뉴런 H개, 출력 1개다. 뉴런마다 w, b, v를 하나씩 가지므로 파라미터는 3H개다. 뉴런이 3개면 9개, 24개면 72개다. 활성화 함수로는 부드럽게 꺾이는 tanh를 썼다.</p>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>학습 루프 한 바퀴는 네 단계로 끝난다</h2>
+    <p class="sub">모델이 커져도 이 순서는 바뀌지 않는다. 오늘은 네 단계를 손으로 쓰고, Day 10에서는 3단계를 autograd에, Day 11에서는 4단계를 옵티마이저에 맡긴다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">1 순전파</div><div class="what">ŷ = f(x; W)</div><div>지금 가중치로 예측을 계산한다. 추론할 때는 이 단계만 실행한다</div></div>
+      <div class="st"><div class="who">2 손실</div><div class="what">L = 틀린 정도</div><div>예측과 정답의 차이를 숫자 하나로 줄인다. 작을수록 좋다</div></div>
+      <div class="st"><div class="who">3 역전파</div><div class="what">g = ∂L/∂W</div><div>가중치마다 "조금 늘리면 손실이 얼마나 변하는가"를 구한다. 출력에서 입력 쪽으로 계산한다</div></div>
+      <div class="st"><div class="who">4 갱신</div><div class="what">W ← W − lr·g</div><div>손실이 줄어드는 방향으로 조금 옮긴다. 보폭이 학습률 lr이다</div></div>
+    </div>
+    <h3>기울기를 따라 내려가는 것이 경사하강법이다</h3>
+    <p>기울기는 가중치를 하나씩 살짝 바꿔 손실을 다시 재는 방법으로도 구할 수 있다. 다만 파라미터가 8,257개면 순전파를 16,514번 해야 한다. 역전파는 순전파 때 구한 중간값을 재사용해 모든 기울기를 한 번에 구하며, 비용은 대략 순전파 몇 번 수준이다. 그래서 느린 방법은 빠른 방법의 검산용으로만 쓴다. 실습 3에서 직접 비교한다.</p>
+    <p>데이터 전체 대신 일부(미니배치)만 뽑아 한 번 갱신하는 방식이 SGD다. 학습 데이터를 한 바퀴 다 쓰면 1 에폭이다. 학습 데이터가 200장이고 배치가 32장이면 1 에폭은 7번 갱신이다. 마지막 배치는 8장이다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>손실은 문제의 종류에 맞춰 고른다</h2>
+    <div class="cmp">
+      <div><h3>평균제곱오차(MSE)</h3>
+        <p><b>쓰는 곳:</b> 숫자를 맞히는 회귀. 박스 좌표나 거리 같은 값</p>
+        <p style="color:var(--mut)">(예측 − 정답)²의 평균이다. 크게 틀린 점 하나가 손실을 많이 끌어올린다. 위 그림이 이 손실을 쓴다.</p></div>
+      <div><h3>교차 엔트로피</h3>
+        <p><b>쓰는 곳:</b> 종류를 맞히는 분류. 얼굴인가 아닌가, 휴대폰인가 아닌가</p>
+        <p style="color:var(--mut)">정답 종류에 준 확률 p에 대해 −log p를 평균한다. p가 0.5면 0.69, 0.9면 0.11, 0.01이면 4.6이다. 확신하면서 틀리면 벌이 크다. 실습이 이 손실을 쓴다.</p></div>
+    </div>
+    <p class="note">정확도를 직접 손실로 쓰지 않는 이유는 기울기 때문이다. 가중치를 조금 움직여도 맞힌 개수는 대부분 그대로라 기울기가 0이고, 어느 쪽으로 옮길지 알 수 없다. 정확도는 사람이 보는 지표이고, 손실은 학습이 따라가는 신호다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>데이터를 셋으로 나누는 이유는 외운 것과 배운 것을 구별하기 위해서다</h2>
+    <p class="sub">학습에 쓴 데이터로 점수를 재면, 답을 외운 모델도 좋은 점수를 받는다. 자신이 만든 테스트 케이스에만 맞춰 고친 코드가 현장 입력에서 깨지는 것과 같다.</p>
+    <div class="split" aria-label="분할 비율 예시: 학습 70, 검증 15, 테스트 15"><span style="flex:70">학습 70%</span><span style="flex:15">검증 15%</span><span style="flex:15">테스트 15%</span></div>
+    <table>
+      <thead><tr><th>묶음</th><th>쓰는 때</th><th>결정하는 것</th><th>개발에 빗대면</th></tr></thead>
+      <tbody>
+        <tr><td>학습(train)</td><td>매 갱신마다</td><td>가중치. 기울기는 여기서만 구한다</td><td>개발하면서 계속 돌리는 입력</td></tr>
+        <tr><td>검증(validation)</td><td>에폭마다</td><td>멈출 때, 학습률, 층 크기 같은 하이퍼파라미터</td><td>릴리스 후보를 고르는 회귀 시험</td></tr>
+        <tr><td>테스트(test)</td><td>모든 선택이 끝난 뒤 한 번</td><td>아무것도 정하지 않는다. 최종 성능만 적는다</td><td>처음 보는 환경에서 하는 인수 시험</td></tr>
+      </tbody>
+    </table>
+    <p>비율에 정답은 없다. 위 숫자는 흔한 예다. 검증 데이터도 여러 번 보고 고르다 보면 그 데이터에 맞춰진다. 그래서 테스트를 따로 남긴다. 테스트 점수를 보고 설정을 바꿨다면 그 테스트는 검증 데이터가 된 것이다.</p>
+    <p class="note"><b>영상에서 자주 생기는 누수.</b> 웹캠 연속 프레임은 서로 거의 같다. 프레임을 무작위로 섞어 나누면 학습 데이터의 쌍둥이가 검증에 들어가 점수가 부풀려진다. 촬영 회차, 사람, 장소 단위로 나눠야 한다. Day 21과 Day 29에서 데이터를 직접 찍을 때 이 규칙을 쓴다. 정규화에 쓰는 평균과 표준편차도 학습 데이터에서만 구한다.</p>
+    <h3>두 손실 곡선을 같이 보면 다음에 할 일이 보인다</h3>
+    <table>
+      <thead><tr><th>곡선 모양</th><th>해석</th><th>먼저 해 볼 일</th></tr></thead>
+      <tbody>
+        <tr><td>둘 다 높고 천천히 내려간다</td><td>학습이 덜 됐거나 학습률이 작다</td><td>더 오래 학습하거나 학습률을 올린다</td></tr>
+        <tr><td>둘 다 높은 곳에서 멈췄다</td><td>과소적합. 모델의 표현력이 부족할 수 있다</td><td>뉴런·층을 늘리고 입력과 라벨을 확인한다</td></tr>
+        <tr><td>학습은 내려가는데 검증이 다시 오른다</td><td>과적합. 학습 데이터의 잡음까지 외운다</td><td>검증 최저 시점의 가중치를 쓴다. 데이터를 늘린다(Day 17)</td></tr>
+        <tr><td>학습 손실이 치솟거나 <code>nan</code>이 된다</td><td>발산. 보폭이 너무 크다</td><td>학습률을 10분의 1로 줄인다</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>가중치 하나로 경사하강법 보기</h3>
+        <p>손실이 <code>(w − 3)²</code>이면 최저점은 <code>w = 3</code>이다. 학습률 네 개로 같은 곳에서 출발시켜 걸음을 비교한다.</p>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day08</code></pre></div>
+        <div class="code"><span class="file">labs/day08/gd_1d.py</span><pre><code>"""Day 8: 가중치 하나짜리 경사하강법. 학습률에 따른 수렴, 진동, 발산."""
+
+
+def loss(w: float) -&gt; float:
+    return (w - 3.0) ** 2
+
+
+def grad(w: float) -&gt; float:
+    return 2.0 * (w - 3.0)          # loss를 w로 미분한 값
+
+
+def descend(lr: float, steps: int, w: float = 0.0) -&gt; list[float]:
+    path = [w]
+    for _ in range(steps):
+        w = w - lr * grad(w)        # 경사하강법의 전부
+        path.append(w)
+    return path
+
+
+def main() -&gt; None:
+    for lr in (0.01, 0.1, 0.9, 1.1):
+        path = descend(lr, 50)
+        head = " ".join(f"{w:8.4f}" for w in path[:6])
+        print(f"lr {lr:&lt;5}{head}  | 50단계 뒤 손실 {loss(path[-1]):.2e}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day08/gd_1d.py</code></pre></div>
+        <div class="out">예상 출력<pre><code>lr 0.01   0.0000   0.0600   0.1188   0.1764   0.2329   0.2882  | 50단계 뒤 손실 1.19e+00
+lr 0.1    0.0000   0.6000   1.0800   1.4640   1.7712   2.0170  | 50단계 뒤 손실 1.83e-09
+lr 0.9    0.0000   5.4000   1.0800   4.5360   1.7712   3.9830  | 50단계 뒤 손실 1.83e-09
+lr 1.1    0.0000   6.6000  -1.3200   8.1840  -3.2208  10.4650  | 50단계 뒤 손실 7.45e+08</code></pre></div>
+        <p>한 걸음마다 최저점까지의 거리에 <code>1 − 2·lr</code>이 곱해진다. 0.1은 0.8배씩 곧게 다가가고, 0.9는 −0.8배라 좌우로 건너뛰며 다가가고, 1.1은 −1.2배라 멀어진다. 위 그림에서 학습률을 오른쪽 끝으로 옮겼을 때와 같은 현상이다.</p></li>
+
+      <li><h3>원과 사각형 데이터 만들기</h3>
+        <p>Day 5의 도형 그리기로 16×16 흑백 이미지를 만들고 잡음을 더한다. 내려받는 데이터가 없고, 정답을 아는 상태에서 학습을 관찰할 수 있다.</p>
+        <div class="code"><span class="file">labs/day08/shapes.py</span><pre><code>"""Day 8: 원/사각형 합성 데이터셋과 분할. 직접 실행하면 견본 그림을 저장한다."""
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+SIZE = 16
+NOISE = 60.0                       # 잡음의 표준편차(밝기 0~255 기준)
+
+
+def make_image(rng: np.random.Generator, label: int) -&gt; np.ndarray:
+    img = np.zeros((SIZE, SIZE), np.uint8)
+    r = int(rng.integers(3, 6))                    # 반지름 3~5
+    cx = int(rng.integers(r + 1, SIZE - r - 1))
+    cy = int(rng.integers(r + 1, SIZE - r - 1))
+    if label == 1:
+        cv2.circle(img, (cx, cy), r, 200, cv2.FILLED)
+    else:
+        cv2.rectangle(img, (cx - r, cy - r), (cx + r, cy + r), 200, cv2.FILLED)
+    noisy = img.astype(np.float32) + rng.normal(0, NOISE, img.shape)
+    return np.clip(noisy, 0, 255).astype(np.uint8)  # 자르고 나서 uint8로
+
+
+def make_dataset(n: int, seed: int) -&gt; tuple[np.ndarray, np.ndarray]:
+    """X: (n, 16, 16) uint8, y: (n,) 0은 사각형, 1은 원. 라벨은 번갈아 나온다."""
+    rng = np.random.default_rng(seed)
+    y = np.arange(n) % 2
+    x = np.stack([make_image(rng, int(label)) for label in y])
+    return x, y
+
+
+def split_indices(n: int, n_val: int, n_test: int,
+                  seed: int) -&gt; tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """섞은 뒤 겹치지 않게 나눈다. 돌려주는 순서는 학습, 검증, 테스트."""
+    order = np.random.default_rng(seed).permutation(n)
+    test = order[:n_test]
+    val = order[n_test:n_test + n_val]
+    train = order[n_test + n_val:]
+    return train, val, test
+
+
+def main() -&gt; None:
+    x, y = make_dataset(2800, seed=0)
+    print("X", x.shape, x.dtype, x.nbytes, "bytes")
+    print("y", np.bincount(y))
+    train, val, test = split_indices(len(x), 300, 500, seed=1)
+    print("split", len(train), len(val), len(test))
+    print("겹침", len(set(train) &amp; set(val)), len(set(train) &amp; set(test)), len(set(val) &amp; set(test)))
+
+    rects = np.hstack(list(x[0:16:2]))             # 짝수 번호는 사각형
+    circles = np.hstack(list(x[1:16:2]))           # 홀수 번호는 원
+    sheet = np.vstack([rects, circles])
+    sheet = cv2.resize(sheet, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+    out = Path("runs/day08/samples.png")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out), sheet)
+    print("saved", out, sheet.shape)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day08/shapes.py
+open runs/day08/samples.png</code></pre></div>
+        <div class="out">예상 출력<pre><code>X (2800, 16, 16) uint8 716800 bytes
+y [1400 1400]
+split 2000 300 500
+겹침 0 0 0
+saved runs/day08/samples.png (192, 768)</code></pre></div>
+        <p>윗줄이 사각형, 아랫줄이 원이다. 잡음 때문에 작은 도형은 사람 눈에도 헷갈린다. 분할이 겹치지 않는지 세어 보는 두 줄은 앞으로 데이터셋을 만들 때마다 넣는다.</p></li>
+
+      <li><h3>2층 신경망을 numpy로 학습하기</h3>
+        <p>이미지를 256개짜리 벡터로 펴서 넣는다. 구조는 256 → 32(ReLU) → 1이고, 출력이 0보다 크면 원으로 판정한다. <code>train_step</code>에 위의 네 단계가 순서대로 들어 있다.</p>
+        <div class="code"><span class="file">labs/day08/train_mlp.py</span><pre><code>"""Day 8: numpy 2층 신경망. 순전파, 손실, 역전파, 갱신을 손으로 쓴다."""
+import argparse
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from shapes import make_dataset, split_indices
+
+CURVE = Path("runs/day08/curve.png")
+TOTAL, N_VAL, N_TEST = 2800, 300, 500
+BATCH = 32
+Params = dict[str, np.ndarray]
+
+
+def init_params(d: int, h: int, rng: np.random.Generator) -&gt; Params:
+    # 전부 0으로 시작하면 뉴런이 모두 똑같이 움직이므로 난수로 시작한다
+    return {
+        "W1": rng.normal(0, np.sqrt(2 / d), (d, h)),
+        "b1": np.zeros(h),
+        "W2": rng.normal(0, np.sqrt(1 / h), (h, 1)),
+        "b2": np.zeros(1),
+    }
+
+
+def forward(p: Params, x: np.ndarray) -&gt; tuple[np.ndarray, np.ndarray, np.ndarray]:
+    z1 = x @ p["W1"] + p["b1"]                  # (N, d) @ (d, h) + (h,)
+    a1 = np.maximum(z1, 0)                      # ReLU
+    logit = (a1 @ p["W2"] + p["b2"])[:, 0]      # (N,)
+    return z1, a1, logit
+
+
+def bce(logit: np.ndarray, y: np.ndarray) -&gt; float:
+    """이진 교차 엔트로피. 확률로 바꾸지 않고 logit에서 바로 구해 log(0)을 피한다."""
+    return float(np.mean(np.logaddexp(0, logit) - y * logit))
+
+
+def backward(p: Params, x: np.ndarray, y: np.ndarray,
+             cache: tuple[np.ndarray, np.ndarray, np.ndarray]) -&gt; Params:
+    z1, a1, logit = cache                       # 순전파의 중간값을 재사용한다
+    prob = np.exp(-np.logaddexp(0, -logit))     # sigmoid
+    d2 = ((prob - y) / len(y))[:, None]         # 손실을 logit으로 미분, (N, 1)
+    d1 = (d2 @ p["W2"].T) * (z1 &gt; 0)            # ReLU가 끈 뉴런은 0, (N, h)
+    return {"W1": x.T @ d1, "b1": d1.sum(axis=0),
+            "W2": a1.T @ d2, "b2": d2.sum(axis=0)}
+
+
+def train_step(p: Params, x: np.ndarray, y: np.ndarray, lr: float) -&gt; float:
+    cache = forward(p, x)                       # 1 순전파
+    value = bce(cache[2], y)                    # 2 손실
+    g = backward(p, x, y, cache)                # 3 역전파
+    for name in p:
+        p[name] -= lr * g[name]                 # 4 갱신
+    return value
+
+
+def check_gradient(p: Params, x: np.ndarray, y: np.ndarray,
+                   rng: np.random.Generator, n: int = 20, h: float = 1e-5) -&gt; float:
+    """파라미터 n개를 골라 역전파 값과 수치 미분 값의 최대 차이를 구한다."""
+    g = backward(p, x, y, forward(p, x))
+    worst = 0.0
+    for _ in range(n):
+        name = str(rng.choice(list(p)))
+        idx = tuple(int(rng.integers(s)) for s in p[name].shape)
+        keep = float(p[name][idx])
+        p[name][idx] = keep + h
+        up = bce(forward(p, x)[2], y)
+        p[name][idx] = keep - h
+        down = bce(forward(p, x)[2], y)
+        p[name][idx] = keep                     # 원래 값으로 되돌린다
+        worst = max(worst, abs((up - down) / (2 * h) - float(g[name][idx])))
+    return worst
+
+
+def evaluate(p: Params, x: np.ndarray, y: np.ndarray) -&gt; tuple[float, float]:
+    logit = forward(p, x)[2]
+    return bce(logit, y), float(np.mean((logit &gt; 0) == (y &gt; 0.5)))
+
+
+def draw_curve(hist: np.ndarray, best_epoch: int) -&gt; None:
+    """hist: (에폭 수, 2) 학습 손실, 검증 손실."""
+    w, h, pad = 720, 400, 40
+    img = np.full((h, w, 3), 255, np.uint8)
+    top = float(hist.max()) * 1.05
+    n = len(hist)
+    xs = pad + np.arange(n) / max(n - 1, 1) * (w - 2 * pad)
+    colors = [(28, 74, 255), (235, 111, 31)]    # BGR: 학습 주황, 검증 파랑
+    for col, (name, color) in enumerate(zip(("train", "val"), colors)):
+        ys = h - pad - hist[:, col] / top * (h - 2 * pad)
+        pts = np.stack([xs, ys], axis=1).round().astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
+        cv2.putText(img, name, (w - 110, 30 + 24 * col),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+    bx = int(round(float(xs[best_epoch - 1])))
+    cv2.line(img, (bx, pad), (bx, h - pad), (150, 150, 150), 1)
+    cv2.putText(img, f"best epoch {best_epoch}", (pad, 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (90, 90, 90), 1, cv2.LINE_AA)
+    cv2.rectangle(img, (pad, pad), (w - pad, h - pad), (200, 200, 200), 1)
+    CURVE.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(CURVE), img)
+
+
+def parse_args() -&gt; argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--hidden", type=int, default=32)
+    ap.add_argument("--lr", type=float, default=0.02)
+    ap.add_argument("--epochs", type=int, default=300)
+    ap.add_argument("--n-train", type=int, default=200, help="최대 2000")
+    ap.add_argument("--seed", type=int, default=0, help="초기값과 섞는 순서")
+    ap.add_argument("--final", action="store_true", help="모든 선택을 끝낸 뒤 테스트를 한 번 잰다")
+    return ap.parse_args()
+
+
+def main() -&gt; None:
+    args = parse_args()
+    images, labels = make_dataset(TOTAL, seed=0)
+    pool, val, test = split_indices(TOTAL, N_VAL, N_TEST, seed=1)
+    train = pool[:args.n_train]                 # 검증·테스트는 항상 같은 데이터다
+
+    x = images.reshape(TOTAL, -1).astype(np.float64) / 255
+    y = labels.astype(np.float64)
+    mean, std = x[train].mean(), x[train].std() # 학습 데이터에서만 구한다
+    x = (x - mean) / std
+    print(f"train {len(train)} / val {len(val)} / test {len(test)}")
+
+    rng = np.random.default_rng(args.seed)
+    p = init_params(x.shape[1], args.hidden, rng)
+    print("params", sum(v.size for v in p.values()))
+    print(f"grad check: 최대 차이 {check_gradient(p, x[train[:32]], y[train[:32]], rng):.1e}")
+
+    hist: list[tuple[float, float]] = []
+    best_loss, best_epoch = float("inf"), 0
+    best_p = {k: v.copy() for k, v in p.items()}
+    print(f"{'epoch':&gt;5} {'train':&gt;8} {'val':&gt;8} {'tr_acc':&gt;7} {'va_acc':&gt;7}")
+    for epoch in range(1, args.epochs + 1):
+        order = rng.permutation(train)          # 에폭마다 다시 섞는다
+        for s in range(0, len(order), BATCH):
+            b = order[s:s + BATCH]
+            train_step(p, x[b], y[b], args.lr)
+
+        tl, ta = evaluate(p, x[train], y[train])
+        vl, va = evaluate(p, x[val], y[val])    # 재기만 하고 갱신에는 쓰지 않는다
+        if not np.isfinite(tl + vl):
+            print(f"{epoch}에폭에서 발산했다. --lr을 줄일 것")
+            break
+        hist.append((tl, vl))
+        if vl &lt; best_loss:
+            best_loss, best_epoch = vl, epoch
+            best_p = {k: v.copy() for k, v in p.items()}
+        if epoch == 1 or epoch % 30 == 0:
+            print(f"{epoch:&gt;5} {tl:&gt;8.4f} {vl:&gt;8.4f} {ta:&gt;7.1%} {va:&gt;7.1%}")
+
+    if not hist:
+        return
+    draw_curve(np.array(hist), best_epoch)
+    _, best_acc = evaluate(best_p, x[val], y[val])
+    print(f"best epoch {best_epoch}: val loss {best_loss:.4f}, val acc {best_acc:.1%}")
+    print("saved", CURVE)
+    if args.final:
+        test_loss, test_acc = evaluate(best_p, x[test], y[test])
+        print(f"TEST loss {test_loss:.4f}, acc {test_acc:.1%}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day08/train_mlp.py
+open runs/day08/curve.png</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>train 200 / val 300 / test 500
+params 8257
+grad check: 최대 차이 x.xe-xx
+epoch    train      val  tr_acc  va_acc
+    1   0.xxxx   0.xxxx   xx.x%   xx.x%
+   30   0.xxxx   0.xxxx   xx.x%   xx.x%
+  ...
+  300   0.xxxx   0.xxxx   xx.x%   xx.x%
+best epoch xx: val loss 0.xxxx, val acc xx.x%
+saved runs/day08/curve.png</code></pre></div>
+        <p>볼 곳은 네 군데다.</p>
+        <ul>
+          <li><code>params</code>: 256×32 + 32 + 32×1 + 1 = 8,257. 손으로 계산한 값과 맞는지 본다.</li>
+          <li><code>grad check</code>: 0에 아주 가까워야 한다. 1e-6보다 크면 <code>backward</code>를 잘못 옮겨 적었을 가능성이 크다.</li>
+          <li>첫 줄의 손실: 찍는 모델의 손실은 −log 0.5 ≈ 0.69다. 그 부근에서 출발해 내려가야 한다.</li>
+          <li>학습 정확도와 검증 정확도의 차이: 파라미터는 8,257개인데 학습 이미지는 200장이라 외우기 쉬운 조건이다. 검증 손실이 어느 에폭에서 최저이고 그 뒤 어떻게 되는지 그림으로 확인한다.</li>
+        </ul></li>
+
+      <li><h3>설정을 정한 뒤 테스트를 한 번만 재기</h3>
+        <p>아래 과제까지 마치고 검증 손실이 가장 낮은 설정을 고른다. 그 설정에 <code>--final</code>을 붙여 한 번 실행하고, 나온 숫자를 그대로 적는다.</p>
+        <div class="code"><pre><code>python labs/day08/train_mlp.py --n-train 2000 --final</code></pre></div>
+        <p>테스트 500장에서 정확도가 80%로 나왔다면 표본 오차는 95% 신뢰 구간으로 약 ±3.5%p다. 두 설정의 차이가 1~2%p면 어느 쪽이 낫다고 말하기 어렵다.</p></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><code>--n-train</code>을 100, 500, 2000으로 바꿔 최저 검증 손실, 그때의 에폭, 마지막 에폭의 학습·검증 정확도 차이를 표로 적는다. 데이터를 늘리는 것과 <code>--hidden</code>을 줄이는 것 중 어느 쪽이 검증 손실을 더 낮췄는지 한 줄로 쓴다.</li>
+        <li><code>--lr</code>을 0.0005, 0.02, 1.0으로 바꿔 <code>curve.png</code>를 비교한다. 각 그림이 위의 곡선 해석 표에서 어느 줄에 해당하는지 고른다. 다음 실행이 그림을 덮어쓰므로 파일 이름을 바꿔 둔다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 학습 손실은 계속 내려가는데 검증 손실은 50에폭부터 올라간다. 무슨 일이 일어났고, 어느 시점의 가중치를 써야 하나?</p>
+        <details><summary>답 보기</summary>과적합이다. 50에폭 이후의 갱신은 학습 데이터의 잡음과 우연한 특징을 외우는 데 쓰였다. 검증 손실이 최저인 50에폭 무렵의 가중치를 쓴다. 그래서 학습 중에 검증 손실이 최저를 갱신할 때마다 가중치를 복사해 둔다.</details></div>
+      <div class="q"><p>2. 학습률을 올렸더니 손실이 0.7, 2.1, 9.8, <code>nan</code>으로 변했다. 이유와 조치는?</p>
+        <details><summary>답 보기</summary>한 걸음이 너무 커서 최저점을 건너뛰고, 건너뛴 곳의 기울기가 더 커져 다음 걸음이 더 커지는 발산이다. <code>gd_1d.py</code>의 lr 1.1과 같다. 학습률을 10분의 1 정도로 줄여 다시 시작한다. 이미 <code>nan</code>이 된 가중치는 되살릴 수 없으므로 초기값이나 저장해 둔 가중치에서 시작한다.</details></div>
+      <div class="q"><p>3. 웹캠으로 1분간 찍은 1,800프레임을 무작위로 섞어 학습과 검증으로 나눴더니 검증 정확도가 99%다. 이 숫자를 믿기 어려운 이유는?</p>
+        <details><summary>답 보기</summary>이웃한 프레임은 거의 같은 이미지다. 섞어 나누면 검증 프레임의 바로 앞뒤 프레임이 학습에 들어가 있어 외우기만 해도 맞힌다. 다른 날, 다른 장소, 다른 사람으로 찍은 묶음을 통째로 검증에 두고 다시 재야 한다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://developers.google.com/machine-learning/crash-course/overfitting/dividing-datasets">Google 머신러닝 단기집중과정: 데이터셋 나누기</a></li>
+      <li><a href="https://cs231n.github.io/optimization-2/">CS231n 강의 노트: 역전파의 직관</a></li>
+      <li><a href="https://cs231n.github.io/neural-networks-3/">CS231n 강의 노트: 기울기 검산과 학습 과정 살펴보기</a></li>
+    </ul>
+    <p class="license">라이선스: numpy(BSD 계열)와 OpenCV(Apache-2.0)는 상용 사용이 가능하다. 오늘 데이터는 직접 만든 합성 이미지이고, 사전학습 모델은 쓰지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 9. PyTorch 텐서와 MPS 장치: 오늘 numpy로 쓴 배열을 텐서로 바꾸고 GPU로 옮긴다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const STEPS=3000;
+const G=x=>0.8*Math.sin(Math.PI*x);
+const mk=a=>a.map(([x,e])=>({x,y:G(x)+e}));
+const train=mk([[-0.92,.25],[-0.66,-.28],[-0.38,.22],[-0.12,-.2],[0.14,.26],[0.40,-.24],[0.66,.22],[0.92,-.27]]);
+const val=mk([[-0.86,-.18],[-0.60,.2],[-0.30,-.2],[-0.05,.15],[0.20,-.2],[0.47,.18],[0.72,-.15],[0.97,.2]]);
+const PICK=4; // 순전파 칸에 보여 줄 학습 점
+
+/* ---- 신경망: y = (1/√H) Σ v·tanh(w·x + b) ---- */
+function init(H){
+  const v=[],w=[],b=[],s=H<10?3:10;
+  for(let j=0;j<H;j++){
+    const c=-1+2*(j+.5)/H;
+    w.push(s);b.push(-s*c);v.push(.2*Math.sin(7.3*j+1));
+  }
+  return {v,w,b};
+}
+function fwd(p,x){
+  let s=0;
+  for(let j=0;j<p.v.length;j++)s+=p.v[j]*Math.tanh(p.w[j]*x+p.b[j]);
+  return s/Math.sqrt(p.v.length);
+}
+function mse(p,set){
+  let s=0;
+  for(const d of set){const e=fwd(p,d.x)-d.y;s+=e*e}
+  return s/set.length;
+}
+function grad(p){
+  const H=p.v.length,sc=1/Math.sqrt(H),n=train.length;
+  const g={v:new Array(H).fill(0),w:new Array(H).fill(0),b:new Array(H).fill(0)};
+  let loss=0;
+  for(const d of train){
+    const t=p.w.map((w,j)=>Math.tanh(w*d.x+p.b[j]));
+    let f=0;
+    for(let j=0;j<H;j++)f+=p.v[j]*t[j];
+    f*=sc;
+    const e=f-d.y;
+    loss+=e*e/n;
+    const k=2*e/n*sc;
+    for(let j=0;j<H;j++){
+      const q=k*p.v[j]*(1-t[j]*t[j]);
+      g.v[j]+=k*t[j];g.w[j]+=q*d.x;g.b[j]+=q;
+    }
+  }
+  return {g,loss};
+}
+const upd=(p,g,lr)=>({v:p.v.map((a,j)=>a-lr*g.v[j]),w:p.w.map((a,j)=>a-lr*g.w[j]),b:p.b.map((a,j)=>a-lr*g.b[j])});
+const SN=new Set([0,1,2,3,4,5]);
+for(let k=0;k<=90;k++)SN.add(Math.round(Math.pow(STEPS,k/90)));
+function run(H,lr){
+  let p=init(H),best=0,bestP=p,bestV=Infinity,div=-1,lastP=p;
+  const tl=[],vl=[],snaps=new Map();
+  for(let k=0;k<=STEPS;k++){
+    const r=grad(p),vv=mse(p,val);
+    if(!Number.isFinite(r.loss)||!Number.isFinite(vv)||r.loss>1e4){div=k;break}
+    tl.push(r.loss);vl.push(vv);
+    if(vv<bestV){bestV=vv;best=k;bestP=p}
+    if(SN.has(k))snaps.set(k,p);
+    lastP=p;
+    p=upd(p,r.g,lr);
+  }
+  snaps.set(best,bestP);
+  snaps.set(tl.length-1,lastP);
+  const keys=[...snaps.keys()].sort((a,b)=>a-b);
+  return {H,lr,tl,vl,best,div,snaps,keys};
+}
+
+/* ---- 좌표 ---- */
+const X=x=>50+(x+1.05)/2.1*460;
+const Y=y=>238-y*76;
+const LX=k=>50+Math.log10(k+1)/Math.log10(STEPS+1)*460;
+const LY=l=>386+(1-Math.log10(Math.min(10,Math.max(1e-4,l))))/5*174;
+const F=n=>n.toFixed(1);
+const num=(n,d=4)=>{const a=Math.abs(n);return (a>=1000||(a>0&&a<1e-4))?n.toExponential(2):n.toFixed(d)};
+const curve=f=>{let s='';for(let i=0;i<=210;i++){const x=-1.05+i*.01;s+=(i?'L':'M')+F(X(x))+' '+F(Y(f(x)))}return s};
+
+/* ---- 고정된 그림 ---- */
+const svg=$('dia');
+const BOX=[['f','1 순전파'],['l','2 손실'],['b','3 역전파'],['u','4 갱신']];
+const ptSvg=(d,i,k)=>{
+  const x=F(X(d.x)),y=F(Y(d.y)),nm=(k=='t'?'학습':'검증')+' 점 '+(i+1);
+  const shape=k=='t'?`<circle class="m" cx="${x}" cy="${y}" r="7"/>`:`<rect class="m" x="${F(X(d.x)-6)}" y="${F(Y(d.y)-6)}" width="12" height="12"/>`;
+  return `<g class="pt ${k=='t'?'tr':'va'}" data-s="${k}${i}" tabindex="0" role="button" aria-label="${nm}"><circle class="hit" cx="${x}" cy="${y}" r="14"/>${shape}</g>`;
+};
+svg.innerHTML=`<defs><clipPath id="cpf"><rect x="50" y="124" width="460" height="228"/></clipPath><clipPath id="cpl"><rect id="cplr" x="50" y="380" width="0" height="186"/></clipPath></defs>`+
+ BOX.map(([id,t],i)=>`<g class="bx" data-s="${id}" tabindex="0" role="button" aria-label="${t}"><rect x="${i*133+2}" y="2" width="117" height="62" rx="5"/><text class="t" x="${i*133+60}" y="27" text-anchor="middle">${t}</text><text class="v" id="v_${id}" x="${i*133+60}" y="50" text-anchor="middle"></text></g>`+(i<3?`<path class="ah" d="M${i*133+132} 33l-10 -7v14z"/>`:'')).join('')+
+ `<path class="ar" d="M459 66v14H60v-6"/><path class="ah" d="M60 66l-6 9h12z"/><text class="sm" x="260" y="96" text-anchor="middle">갱신한 가중치로 처음부터 반복</text>`+
+ `<text class="leg" x="50" y="117"><tspan class="cac">● 학습 점</tspan><tspan class="cac2" dx="12">□ 검증 점</tspan><tspan dx="12">━ 모델</tspan><tspan class="sm" dx="12">┄ 잡음 없는 함수</tspan></text>`+
+ `<rect class="frame" x="50" y="124" width="460" height="228"/>`+
+ [-1,0,1].map(v=>`<line class="grid" x1="50" x2="510" y1="${Y(v)}" y2="${Y(v)}"/><text class="sm" x="43" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('')+
+ `<g clip-path="url(#cpf)"><path class="truth" d="${curve(G)}"/><g id="resg"></g><path class="model" id="model" d=""/></g>`+
+ train.map((d,i)=>ptSvg(d,i,'t')).join('')+val.map((d,i)=>ptSvg(d,i,'v')).join('')+
+ `<text class="leg" x="50" y="376"><tspan class="cac">━ 학습 손실</tspan><tspan class="cac2" dx="12">━ 검증 손실</tspan></text>`+
+ [10,1,.1,.01,.001,.0001].map(v=>`<line class="grid" x1="50" x2="510" y1="${F(LY(v))}" y2="${F(LY(v))}"/><text class="sm" x="45" y="${F(LY(v)+4)}" text-anchor="end">${v}</text>`).join('')+
+ [0,10,100,1000,3000].map(k=>`<text class="sm" x="${F(LX(k))}" y="578" text-anchor="${k==3000?'end':'middle'}">${k}</text>`).join('')+
+ `<text class="sm" x="280" y="595" text-anchor="middle">학습 단계</text>`+
+ `<path class="lt ghost" id="gt" d=""/><path class="lv ghost" id="gv" d=""/><g clip-path="url(#cpl)"><path class="lt" id="pt" d=""/><path class="lv" id="pv" d=""/></g>`+
+ `<g class="bestg" data-s="best" tabindex="0" role="button" aria-label="검증 손실이 가장 낮은 단계"><rect class="hit" id="besth" x="0" y="386" width="24" height="174"/><line class="bestl" id="bestl" x1="0" x2="0" y1="386" y2="560"/><text class="sm" id="bestt" x="0" y="401"></text></g>`+
+ `<line class="cur" id="cur" x1="50" x2="50" y1="386" y2="560"/><circle class="dt" id="cdt" r="5"/><circle class="dv" id="cdv" r="5"/>`;
+
+/* ---- 상태 ---- */
+let H=24,R,si=0,sel='l',timer=null;
+const lrIn=$('lr'),stIn=$('st'),now=$('now'),det=$('det'),playBtn=$('play');
+const lrVal=()=>Number(Math.pow(10,Number(lrIn.value)).toPrecision(2));
+const items=[...svg.querySelectorAll('[data-s]')];
+
+function train_(){
+  R=run(H,lrVal());
+  $('lro').textContent=String(R.lr);
+  stIn.max=String(R.keys.length-1);
+  const path=a=>{let s='';a.forEach((l,k)=>{if(k<200||k%10==0||k==a.length-1)s+=(s?'L':'M')+F(LX(k))+' '+F(LY(l))});return s};
+  const a=path(R.tl),b=path(R.vl);
+  $('gt').setAttribute('d',a);$('pt').setAttribute('d',a);
+  $('gv').setAttribute('d',b);$('pv').setAttribute('d',b);
+  const x=LX(R.best),right=x>340;
+  $('besth').setAttribute('x',F(x-12));
+  $('bestl').setAttribute('x1',F(x));$('bestl').setAttribute('x2',F(x));
+  $('bestt').setAttribute('x',F(x+(right?-8:8)));
+  $('bestt').setAttribute('text-anchor',right?'end':'start');
+  $('bestt').textContent='검증 최저: '+R.best+'단계';
+}
+function verdict(k){
+  const last=R.tl.length-1,b=R.best,t=R.tl[k],v=R.vl[k];
+  if(R.div>=0&&k===last)return `발산했다. 보폭이 커서 최저점을 계속 건너뛰었고, ${R.div}단계에서 학습 손실이 10,000을 넘어 계산을 멈췄다.`;
+  if(k===0)return '학습 전이다. 가중치가 초기값이라 곡선이 점과 맞지 않는다.';
+  if(k===b)return '검증 손실이 가장 낮은 단계다. 실제 학습에서는 이때의 가중치를 저장해 쓴다.'+(k===STEPS?' 마지막 단계가 최저이므로 더 학습하면 내려갈 수 있다.':'');
+  if(k<b)return '검증 손실이 아직 최저점에 이르지 않았다.';
+  if(v>R.vl[b]*1.15){
+    if(t<R.tl[b])return `과적합 구간이다. 학습 손실은 더 내려갔지만 검증 손실은 ${b}단계의 최저값보다 ${(v/R.vl[b]).toFixed(1)}배 높다.`;
+    return '학습 손실까지 올라갔다. 보폭이 커서 최저점을 건너뛰고 있다.';
+  }
+  return '검증 손실이 최저값 근처에 머문다.';
+}
+const dl=rows=>'<dl>'+rows.map(([a,b,c])=>`<dt>${a}</dt><dd${c?' class="hook"':''}>${b}</dd>`).join('')+'</dl>';
+function detail(){
+  const k=R.keys[si],p=R.snaps.get(k),m=Math.floor(R.H/2),d=train[PICK];
+  const head=(h,mod)=>`<h2>${h}</h2><div class="mod">${mod}</div>`;
+  let h='';
+  if(sel==='f'){
+    h=head('1 · 순전파','<code>ŷ = (1/√H) Σ vⱼ · tanh(wⱼ·x + bⱼ)</code>')+dl([
+      ['하는 일','입력을 지금 가중치로 계산해 예측을 낸다. 검은 곡선이 모든 x에 대한 예측이다.'],
+      ['지금 값',`뉴런 ${R.H}개, 파라미터 ${3*R.H}개<br>x = ${d.x}을 넣으면 ŷ = <code>${num(fwd(p,d.x))}</code>, 정답은 <code>${num(d.y)}</code>`],
+      ['C++로 보면','<code>float predict(const Weights&amp; w, float x)</code>. 가중치를 읽기만 하고 바꾸지 않는다. 추론 엔진은 이 함수만 구현한다.'],
+      ['참고','√H로 나눈 것은 뉴런 수를 바꿔도 출력 크기가 비슷하게 하려는 것이다.']]);
+  }else if(sel==='l'){
+    const es=train.map(q=>Math.pow(fwd(p,q.x)-q.y,2)),mx=es.indexOf(Math.max(...es));
+    h=head('2 · 손실','<code>L = 평균((ŷ − y)²)</code>')+dl([
+      ['하는 일','학습 점 8개의 오차(주황 세로선)를 제곱해 평균 낸다. 곡선 전체의 틀린 정도가 숫자 하나가 된다.'],
+      ['지금 값',`학습 손실 <code>${num(R.tl[k])}</code><br>검증 손실 <code>${num(R.vl[k])}</code>`],
+      ['가장 크게 틀린 학습 점',`${mx+1}번 (x = ${train[mx].x}), 제곱 오차 <code>${num(es[mx])}</code>`],
+      ['주의','검증 손실은 같은 식으로 재기만 한다. 기울기를 구하는 데는 쓰지 않는다.',1]]);
+  }else if(sel==='b'){
+    const g=grad(p).g,e=1e-4,q=s=>({v:p.v.map((a,j)=>j===m?a+s:a),w:p.w,b:p.b});
+    const ng=(mse(q(e),train)-mse(q(-e),train))/(2*e);
+    h=head('3 · 역전파','<code>g = ∂L/∂(v, w, b)</code>')+dl([
+      ['하는 일','오차를 출력에서 입력 쪽으로 되짚으며 가중치마다 기울기를 구한다. 미분의 연쇄 법칙을 뒤에서부터 적용하는 것이다.'],
+      [`뉴런 ${m+1}번의 v`,`역전파로 구한 기울기 <code>${num(g.v[m],6)}</code><br>v를 ±0.0001 움직여 잰 기울기 <code>${num(ng,6)}</code>`],
+      ['읽는 법',g.v[m]>0?'기울기가 양수다. v를 늘리면 손실이 커지므로 줄여야 한다.':'기울기가 음수다. v를 늘리면 손실이 작아지므로 늘려야 한다.'],
+      ['비용',`움직여 재는 방법은 파라미터마다 두 번, 모두 ${6*R.H}번 손실을 재야 한다. 역전파는 한 번에 구한다.`]]);
+  }else if(sel==='u'){
+    const g=grad(p).g,a=p.v[m],b=a-R.lr*g.v[m];
+    h=head('4 · 갱신','<code>v ← v − lr · g</code>')+dl([
+      ['하는 일','모든 가중치를 기울기의 반대 방향으로 조금 옮긴다. 이것으로 한 단계가 끝나고 순전파로 돌아간다.'],
+      [`뉴런 ${m+1}번의 v`,`<code>${num(a,5)} − ${R.lr} × (${num(g.v[m],5)}) = ${num(b,5)}</code>`],
+      ['학습률',`지금 <code>${R.lr}</code>. 작으면 3,000단계 안에 다 못 내려가고, 크면 최저점을 건너뛴다.`],
+      ['해 볼 것','학습률을 오른쪽 끝으로 옮긴 뒤 손실 곡선이 어디서 끊기는지 본다.',1]]);
+  }else if(sel==='best'){
+    h=head('검증 손실 최저점',`${R.best}단계 · 학습률 ${R.lr} · 뉴런 ${R.H}개`)+dl([
+      ['뜻','처음 보는 데이터에 가장 잘 맞은 시점이다. 이보다 오래 학습하면 학습 점의 잡음까지 따라가기 쉽다.'],
+      ['그때의 값',`학습 손실 <code>${num(R.tl[R.best])}</code><br>검증 손실 <code>${num(R.vl[R.best])}</code>`],
+      ['마지막 단계와 비교',`${R.tl.length-1}단계의 학습 손실 <code>${num(R.tl[R.tl.length-1])}</code>, 검증 손실 <code>${num(R.vl[R.vl.length-1])}</code>`],
+      ['쓰는 법','검증 손실이 최저를 갱신할 때마다 가중치를 저장한다. 한동안 갱신이 없으면 멈추는 방식을 조기 종료라고 한다.']]);
+  }else{
+    const tr=sel[0]==='t',i=Number(sel.slice(1)),q=(tr?train:val)[i],f=fwd(p,q.x),e=f-q.y;
+    h=head(`${tr?'학습':'검증'} 점 ${i+1}`,`x = ${q.x}`)+dl([
+      ['정답과 예측',`y = <code>${num(q.y)}</code>, ŷ = <code>${num(f)}</code>`],
+      ['오차',`ŷ − y = <code>${num(e)}</code>, 제곱하면 <code>${num(e*e)}</code>`],
+      ['학습에 쓰이나',tr?'쓰인다. 이 오차가 기울기에 들어가 곡선을 이 점 쪽으로 당긴다.':'쓰이지 않는다. 곡선이 이 점을 피해 가도 가중치는 이 사실을 모른다.',1],
+      ['잡음',`잡음 없는 함수의 값은 <code>${num(G(q.x))}</code>다. 곡선이 점을 정확히 지나는 것이 꼭 좋은 것은 아니다.`]]);
+  }
+  det.innerHTML=h;
+}
+function show(i){
+  si=Math.max(0,Math.min(R.keys.length-1,i));
+  const k=R.keys[si],p=R.snaps.get(k),live=timer?'off':'polite';
+  det.setAttribute('aria-live',live);now.setAttribute('aria-live',live);
+  stIn.value=String(si);
+  $('sto').textContent=k+' / '+STEPS;
+  $('model').setAttribute('d',curve(x=>fwd(p,x)));
+  $('resg').innerHTML=train.map(d=>`<line class="res" x1="${F(X(d.x))}" x2="${F(X(d.x))}" y1="${F(Y(d.y))}" y2="${F(Y(fwd(p,d.x)))}"/>`).join('');
+  const x=LX(k);
+  $('cplr').setAttribute('width',F(x-50+1));
+  $('cur').setAttribute('x1',F(x));$('cur').setAttribute('x2',F(x));
+  $('cdt').setAttribute('cx',F(x));$('cdt').setAttribute('cy',F(LY(R.tl[k])));
+  $('cdv').setAttribute('cx',F(x));$('cdv').setAttribute('cy',F(LY(R.vl[k])));
+  const g=grad(p).g,norm=Math.sqrt([...g.v,...g.w,...g.b].reduce((s,a)=>s+a*a,0));
+  $('v_f').textContent='ŷ = '+num(fwd(p,train[PICK].x),3);
+  $('v_l').textContent='L = '+num(R.tl[k]);
+  $('v_b').textContent='|g| = '+num(norm);
+  $('v_u').textContent='lr = '+R.lr;
+  now.innerHTML=`<span>${k}단계</span>학습 ${num(R.tl[k])} · 검증 ${num(R.vl[k])}. ${verdict(k)}`;
+  detail();
+}
+function select(s){
+  sel=s;
+  items.forEach(e=>e.classList.toggle('sel',e.dataset.s===s));
+  detail();
+}
+function stop(){clearInterval(timer);timer=null;playBtn.textContent='재생'}
+function play(){
+  if(timer){stop();show(si);return}
+  if(si>=R.keys.length-1)show(0);
+  const calm=matchMedia('(prefers-reduced-motion: reduce)').matches,jump=calm?8:1;
+  playBtn.textContent='멈춤';
+  timer=setInterval(()=>{
+    if(si+jump>=R.keys.length-1){stop();show(R.keys.length-1);return}
+    show(si+jump);
+  },calm?900:110);
+}
+playBtn.addEventListener('click',play);
+$('next').addEventListener('click',()=>{stop();show(si+1)});
+$('prev').addEventListener('click',()=>{stop();show(si-1)});
+$('gobest').addEventListener('click',()=>{stop();show(R.keys.indexOf(R.best));select('best')});
+stIn.addEventListener('input',()=>{stop();show(Number(stIn.value))});
+lrIn.addEventListener('input',()=>{stop();train_();show(R.keys.length-1)});
+$('hs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  H=Number(b.dataset.h);
+  document.querySelectorAll('#hs button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  stop();train_();show(R.keys.length-1);
+});
+items.forEach(el=>{
+  el.addEventListener('click',()=>select(el.dataset.s));
+  el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(el.dataset.s)}});
+});
+train_();
+show(0);
+select('l');
+}
+</script>
+</body>
+</html>
