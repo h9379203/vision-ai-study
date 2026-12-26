@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 9. PyTorch 텐서와 MPS 장치 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 변수와 버퍼 그림 */
+#mem{max-width:680px}
+#mem .cd{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:11px}
+#mem .colc{fill:var(--u)}#mem .colm{fill:var(--k)}
+#mem .hd{font-size:12px;font-weight:600;fill:var(--ink)}
+#mem .hd.m{fill:var(--kt)}
+#mem .var{cursor:pointer}
+#mem .var rect{fill:var(--ul);stroke:var(--line);stroke-width:1.5}
+#mem .var .nm{font-size:14px;font-weight:600;fill:var(--ink)}
+#mem .var .ty{font-size:11px;fill:var(--mut)}
+#mem .var .cd{fill:var(--ink)}
+#mem .var.sel rect{stroke:var(--ac);stroke-width:3}
+#mem .var.hot .nm{fill:var(--ac)}
+#mem .cell rect{fill:var(--ul);stroke:var(--line);stroke-width:1.2}
+#mem .cell text{fill:var(--ink)}
+#mem .m .cell rect{fill:var(--kl);stroke:var(--mut)}
+#mem .m .cell text{fill:var(--kt)}
+#mem .cell.hot rect,#mem .m .cell.hot rect{fill:var(--ac);stroke:var(--ac)}
+#mem .cell.hot text,#mem .m .cell.hot text{fill:#fff;font-weight:600}
+#mem .bl{font-size:11px;fill:var(--mut)}
+#mem .m .bl{fill:var(--kt)}
+#mem .ln{fill:none;stroke:var(--mut);stroke-width:1.5;opacity:.7}
+#mem .ln.sel{stroke:var(--ac);stroke-width:2.5;opacity:1}
+#mem .bad rect{fill:none;stroke:var(--ac);stroke-width:2;stroke-dasharray:5 4}
+#mem .bad text{fill:var(--ac)}
+.grp{font-size:13px;font-weight:600;color:var(--mut);margin:8px 0 4px}
+#ops button{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:13px}
+.tot{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 18px;margin:10px 0}
+.tot div{border-top:3px solid var(--ink);padding:6px 0;font-size:14px;color:var(--mut)}
+.tot div:last-child{border-color:var(--ac)}
+.tot b{display:block;font-size:20px;color:var(--ink)}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 9 / 70 · 2주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 9 · PyTorch 텐서와 MPS 장치</p>
+  <h1>from_numpy는 메모리를 나눠 쓰고, .to("mps")는 새로 복사한다</h1>
+  <p class="lead">변수를 고르고 변환 버튼을 누르면 새 변수가 <b>어느 버퍼</b>를 가리키는지 선으로 보인다. 그 상태에서 <b>첫 값 바꾸기</b>를 누르면 어떤 변수가 함께 바뀌는지, 순서를 바꾸면 장치 사이로 건너는 양이 얼마나 달라지는지 확인할 수 있다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>텐서를 만들고 shape·dtype·device·stride를 읽는다</li>
+      <li>numpy와 텐서를 오갈 때 공유인지 복사인지 구별한다</li>
+      <li>프레임을 MPS로 옮겨 계산하고 numpy로 되돌린다</li></ul></li>
+    <li><span class="lab">예상 시간</span>75분</li>
+    <li><span class="lab">준비물</span>Day 1에서 만든 <code>.venv</code>(numpy, opencv-python, torch). 추가 설치와 다운로드는 없음</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <p class="grp">경로 예시</p>
+    <div class="ctl" id="presets" role="group" aria-label="경로 예시">
+      <button data-p="move" aria-pressed="true">옮긴 뒤 변환</button>
+      <button data-p="cast" aria-pressed="false">변환한 뒤 이동</button>
+      <button data-p="round" aria-pressed="false">numpy까지 왕복</button>
+      <button data-p="f64" aria-pressed="false">float64 오류</button>
+    </div>
+    <p class="grp">시작 배열 a의 dtype (누르면 처음부터)</p>
+    <div class="ctl" id="dts" role="group" aria-label="시작 배열의 dtype">
+      <button data-d="uint8" aria-pressed="true">uint8</button>
+      <button data-d="float32" aria-pressed="false">float32</button>
+      <button data-d="float64" aria-pressed="false">float64</button>
+    </div>
+    <p class="grp">고른 변수에 적용</p>
+    <div class="ctl" id="ops" role="group" aria-label="고른 변수에 적용할 변환">
+      <button data-o="from_numpy">torch.from_numpy(x)</button>
+      <button data-o="tensor">torch.tensor(x)</button>
+      <button data-o="float">x.float()</button>
+      <button data-o="mps">x.to("mps")</button>
+      <button data-o="cpu">x.cpu()</button>
+      <button data-o="numpy">x.numpy()</button>
+    </div>
+    <div class="ctl">
+      <button class="go" id="write">첫 값 바꾸기</button>
+      <button id="undo">되돌리기</button>
+      <button id="reset">처음으로</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="mem" viewBox="0 0 506 370" role="group" aria-label="왼쪽은 변수 목록, 가운데는 CPU 쪽 버퍼, 오른쪽은 MPS 쪽 버퍼. 변수에서 자기가 쓰는 버퍼로 선이 이어진다"></svg>
+      <div class="tot"><div>새로 잡은 메모리<b id="made"></b></div><div>CPU와 MPS 사이로 건넌 양<b id="moved"></b></div></div>
+      <figcaption>640×480×3 프레임 한 장을 가정하고, 네 칸에는 그중 첫 네 값만 그렸다(값은 예시). 용량은 원소 921,600개에 dtype 크기를 곱해 계산하며 1 MB는 1,000,000바이트다. 변수를 누르면 그 변수가 골라진다. 두 선이 같은 버퍼로 모이면 메모리를 나눠 쓰는 것이다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>텐서는 버퍼 하나와 그것을 읽는 방법이다</h2>
+    <p class="sub">Day 3에서 본 ndarray와 구조가 같다. 값이 늘어선 버퍼가 있고, shape·stride·dtype을 적은 작은 헤더가 그것을 가리킨다. OpenCV C++의 <code>cv::Mat</code>도 같은 방식이다. <code>Mat b = a;</code>는 헤더만 복사하고 <code>a.clone()</code>이 데이터를 복사한다. 텐서에는 여기에 <code>device</code>와, 내일 다룰 자동미분 정보가 더 붙는다.</p>
+    <div class="bufs">
+      <div><div class="big">stride</div><p>numpy의 <code>strides</code>는 바이트, 텐서의 <code>stride()</code>는 원소 개수 단위다. 480×640×3 float32라면 numpy는 (7680, 12, 4), 텐서는 (1920, 3, 1)이다.</p></div>
+      <div><div class="big">permute</div><p>축의 순서를 바꾼다. 데이터는 그대로 두고 stride만 재배열한다. HWC를 CHW로 바꾸는 <code>permute(2, 0, 1)</code>은 복사 비용이 없다.</p></div>
+      <div><div class="big">contiguous</div><p>permute 뒤에는 이웃한 원소가 메모리에서 떨어져 있다. 이때 <code>view(-1)</code>은 오류를 내고, <code>reshape(-1)</code>은 필요하면 새 버퍼에 복사한다.</p></div>
+    </div>
+    <p class="note" style="margin-top:22px">PyTorch의 영상 텐서는 보통 <code>[N, C, H, W]</code> 순서다. N은 배치 크기, C는 채널이다. OpenCV의 <code>[H, W, C]</code> 배열을 넣으려면 축을 바꾸고 맨 앞에 배치 축을 하나 붙인다.</p>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>프레임은 작은 dtype일 때 옮기고, 변환은 도착한 뒤에 한다</h2>
+    <p class="sub">웹캠 프레임이 모델 입력이 되기까지는 네 단계다. uint8로 옮긴 뒤 장치에서 float32로 바꾸면, 건너는 바이트가 4분의 1이 된다. 네트워크에서 압축을 푼 뒤 보내지 않고 받은 쪽에서 푸는 것과 같은 판단이다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">1 감싸기</div><div class="what">from_numpy</div><div>[480, 640, 3] uint8. 복사 없음. 프레임 버퍼를 그대로 가리킨다</div></div>
+      <div class="st"><div class="who">2 옮기기</div><div class="what">.to("mps")</div><div>uint8 0.92 MB를 MPS 버퍼로 복사한다</div></div>
+      <div class="st"><div class="who">3 축 바꾸기</div><div class="what">permute · unsqueeze</div><div>[1, 3, 480, 640]. 헤더만 바뀐다</div></div>
+      <div class="st"><div class="who">4 값 바꾸기</div><div class="what">.float() / 255</div><div>float32, 0~1 범위. 장치 쪽에 3.69 MB 버퍼가 새로 생긴다</div></div>
+    </div>
+    <h3 style="margin-top:34px">프레임 한 장에서 장치 사이로 건너는 양</h3>
+    <div class="bars">
+      <div class="bar"><div class="lab"><b>uint8로 옮긴 뒤 변환</b><span>921,600바이트</span></div><div class="tr"><div class="fl" style="width:25%"></div></div></div>
+      <div class="bar"><div class="lab"><b>float32로 변환한 뒤 이동</b><span>3,686,400바이트</span></div><div class="tr"><div class="fl" style="width:100%"></div></div></div>
+    </div>
+    <p>바이트 수는 계산으로 확정되지만 시간은 그렇지 않다. 통합 메모리에서는 복사 자체가 빨라서 차이가 작게 나올 수 있다. 실습 3에서 직접 잰다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>같아 보이는 변환 함수도 공유와 복사로 갈린다</h2>
+    <p class="sub">공유는 빠르지만 원본을 고치면 텐서도 바뀐다. C++에서 포인터를 넘길지 <code>std::vector</code>를 복사해 넘길지 정하는 것과 같은 문제다.</p>
+    <table>
+      <thead><tr><th>호출</th><th>메모리</th><th>알아 둘 점</th></tr></thead>
+      <tbody>
+        <tr><td><code>torch.from_numpy(a)</code></td><td>공유</td><td>dtype도 그대로 이어받는다. 텐서가 배열의 참조를 쥐고 있어 버퍼가 먼저 해제되지 않는다</td></tr>
+        <tr><td><code>torch.as_tensor(a)</code></td><td>가능하면 공유</td><td>dtype이나 장치를 바꾸라고 하면 복사한다</td></tr>
+        <tr><td><code>torch.tensor(a)</code></td><td>항상 복사</td><td>원본과 끊고 싶을 때 쓴다. 파이썬 리스트도 받는다</td></tr>
+        <tr><td><code>t.float()</code>, <code>t.to(...)</code></td><td>바뀔 때만 복사</td><td>이미 그 dtype·장치라면 자기 자신을 돌려준다</td></tr>
+        <tr><td><code>t.numpy()</code></td><td>공유</td><td>CPU 텐서만 된다. MPS 텐서는 <code>t.cpu().numpy()</code>로 쓴다</td></tr>
+        <tr><td><code>t.clone()</code></td><td>항상 복사</td><td>같은 장치에 새 버퍼를 만든다</td></tr>
+        <tr><td><code>torch.zeros(2, 3, device="mps")</code></td><td>새로 할당</td><td>처음부터 장치 위에 만든다. CPU에서 만들어 옮기지 않아도 된다</td></tr>
+      </tbody>
+    </table>
+    <p class="note"><b>기본 dtype이 서로 다르다.</b> 실수를 넣으면 numpy는 float64, PyTorch는 float32를 고른다. <code>torch.from_numpy</code>는 배열의 dtype을 따르므로 <code>np.random</code>이나 평균 계산을 거친 배열은 float64 텐서가 된다. Day 8의 가중치도 모두 float64였다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>메모리 칩은 하나여도 PyTorch의 장치는 둘이다</h2>
+    <div class="cmp">
+      <div><h3>하드웨어에서 보면</h3>
+        <p><b>M4의 CPU와 GPU는 24GB 메모리를 함께 쓴다.</b></p>
+        <p style="color:var(--mut)">별도 그래픽 메모리도, PCIe를 건너는 전송도 없다. 그래서 GPU에 올린 텐서도 같은 24GB에서 나간다.</p></div>
+      <div><h3>PyTorch에서 보면</h3>
+        <p><b><code>cpu</code>와 <code>mps</code>는 별개의 장치이고 버퍼도 따로 잡는다.</b></p>
+        <p style="color:var(--mut)"><code>.to("mps")</code>는 Metal이 관리하는 버퍼에 값을 복사한다. 옮긴 뒤 원본 배열을 고쳐도 MPS 텐서는 그대로다.</p></div>
+    </div>
+    <h3>MPS에서 지킬 규칙 세 가지</h3>
+    <div class="steps">
+      <div class="st"><div class="who">규칙 1</div><div class="what">장치를 맞춘다</div><div>연산에 들어가는 텐서는 같은 장치에 있어야 한다. 자동으로 옮겨 주지 않는다. 파이썬 숫자는 그대로 섞어도 된다</div></div>
+      <div class="st"><div class="who">규칙 2</div><div class="what">float32로 맞춘다</div><div>MPS는 float64를 지원하지 않는다. 옮기기 전에 CPU에서 <code>.float()</code>를 부른다</div></div>
+      <div class="st"><div class="who">규칙 3</div><div class="what">값을 꺼내면 기다린다</div><div><code>.item()</code>, <code>.cpu()</code>, <code>print(t)</code>는 앞서 넣은 GPU 작업이 끝날 때까지 막힌다. 루프 안에서 매번 부르면 비동기의 이점이 사라진다</div></div>
+    </div>
+    <p class="note" style="margin-top:22px"><code>.to(device, non_blocking=True)</code>라는 옵션도 있다. <a href="https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html">PyTorch 안내서</a>는 MPS가 낀 복사에서 명시적 동기화 없이 읽은 값의 유효성을 보장하지 않는다고 적는다. 이 과정에서는 기본값(기다리는 복사)을 쓴다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>공유와 복사를 주소로 확인하기</h3>
+        <p>그림에서 본 것을 실제 포인터 값으로 확인한다. <code>a.ctypes.data</code>는 ndarray의 시작 주소, <code>t.data_ptr()</code>은 텐서의 시작 주소다.</p>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day09</code></pre></div>
+        <div class="code"><span class="file">labs/day09/share.py</span><pre><code>"""Day 9: numpy 배열과 텐서가 같은 버퍼를 쓰는지 주소와 값으로 확인한다."""
+import numpy as np
+import torch
+
+
+def same_buffer(a: np.ndarray, t: torch.Tensor) -&gt; bool:
+    return a.ctypes.data == t.data_ptr()
+
+
+def check_share() -&gt; None:
+    a = np.array([[12, 200, 255], [64, 0, 31]], dtype=np.uint8)
+    shared = torch.from_numpy(a)
+    copied = torch.tensor(a)
+    as_float = shared.float()
+    for name, t in (("from_numpy", shared), ("tensor", copied), (".float()", as_float)):
+        print(f"{name:&lt;12}{same_buffer(a, t)!s:&lt;7}{t.dtype}")
+
+    a[0, 0] = 99                                # 원본만 고친다
+    print("a[0, 0] = 99 뒤:", int(shared[0, 0]), int(copied[0, 0]), int(as_float[0, 0]))
+
+    n = shared.numpy()                          # 되돌린 배열도 같은 버퍼다
+    n[0, 1] = 7
+    print("n[0, 1] = 7 뒤 a:", a[0].tolist())
+
+
+def check_dtype() -&gt; None:
+    print("기본 dtype:", torch.tensor([1.0]).dtype, torch.from_numpy(np.array([1.0])).dtype)
+
+
+def check_stride() -&gt; None:
+    f = np.zeros((480, 640, 3), np.float32)
+    hwc = torch.from_numpy(f)
+    print("numpy strides:", f.strides)          # 바이트
+    print("torch stride :", hwc.stride())       # 원소 개수
+
+    chw = hwc.permute(2, 0, 1)
+    print("permute      :", tuple(chw.shape), chw.stride(),
+          "공유", same_buffer(f, chw), "연속", chw.is_contiguous())
+    packed = chw.contiguous()                   # CHW 순서로 다시 채운 새 버퍼
+    print("contiguous   :", tuple(packed.shape), packed.stride(),
+          "공유", same_buffer(f, packed), "연속", packed.is_contiguous())
+
+
+if __name__ == "__main__":
+    check_share()
+    check_dtype()
+    check_stride()</code></pre></div>
+        <div class="code"><pre><code>python labs/day09/share.py</code></pre></div>
+        <div class="out">예상 출력<pre><code>from_numpy  True   torch.uint8
+tensor      False  torch.uint8
+.float()    False  torch.float32
+a[0, 0] = 99 뒤: 99 12 12
+n[0, 1] = 7 뒤 a: [99, 7, 255]
+기본 dtype: torch.float32 torch.float64
+numpy strides: (7680, 12, 4)
+torch stride : (1920, 3, 1)
+permute      : (3, 480, 640) (1, 1920, 3) 공유 True 연속 False
+contiguous   : (3, 480, 640) (307200, 640, 1) 공유 False 연속 True</code></pre></div>
+        <p>permute는 stride (1920, 3, 1)의 순서만 (1, 1920, 3)으로 바꿨다. <code>contiguous()</code>가 비로소 921,600개 값을 새로 늘어놓는다. Day 54에서 이 일을 C++ 이중 루프로 직접 쓴다.</p></li>
+
+      <li><h3>자주 만나는 오류 여섯 개를 미리 내 보기</h3>
+        <p>앞으로 70일 동안 반복해서 볼 오류다. 틀린 코드와 고친 코드를 한 쌍으로 묶어 실행한다.</p>
+        <div class="code"><span class="file">labs/day09/errors.py</span><pre><code>"""Day 9: 텐서와 장치에서 자주 나는 오류와 고치는 법."""
+from collections.abc import Callable
+
+import numpy as np
+import torch
+
+Case = tuple[str, Callable, Callable]
+
+
+def build_cases() -&gt; list[Case]:
+    f64 = np.linspace(0, 1, 4)                          # numpy 기본값이라 float64
+    bgr = np.zeros((4, 5, 3), np.uint8)
+    on_mps = torch.ones(3, device="mps")
+    chw = torch.zeros(4, 5, 3).permute(2, 0, 1)
+    return [
+        ("CPU 텐서 + MPS 텐서",
+         lambda: torch.ones(3) + on_mps,
+         lambda: torch.ones(3).to("mps") + on_mps),
+        ("float64를 MPS로",
+         lambda: torch.from_numpy(f64).to("mps"),
+         lambda: torch.from_numpy(f64).float().to("mps")),
+        ("MPS 텐서를 바로 numpy로",
+         lambda: on_mps.numpy(),
+         lambda: on_mps.cpu().numpy()),
+        ("채널을 뒤집은 배열(음수 stride)",
+         lambda: torch.from_numpy(bgr[:, :, ::-1]),
+         lambda: torch.from_numpy(bgr[:, :, ::-1].copy())),
+        ("permute 뒤 view",
+         lambda: chw.view(-1),
+         lambda: chw.reshape(-1)),
+        ("uint8 텐서의 평균",
+         lambda: torch.from_numpy(bgr).mean(),
+         lambda: torch.from_numpy(bgr).float().mean()),
+    ]
+
+
+def main() -&gt; None:
+    if not torch.backends.mps.is_available():
+        raise SystemExit("MPS를 쓸 수 없다. Day 1의 check_env.py부터 확인할 것")
+    for i, (title, bad, good) in enumerate(build_cases(), start=1):
+        print(f"[{i}] {title}")
+        try:
+            bad()
+            print("    오류 없음")
+        except (RuntimeError, TypeError, ValueError) as e:
+            first = str(e).splitlines()[0]
+            print(f"    {type(e).__name__}: {first[:88]}")
+        fixed = good()
+        print("    고침:", tuple(fixed.shape), fixed.dtype)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day09/errors.py</code></pre></div>
+        <div class="out">예상 출력(대략, 오류 문구는 PyTorch 버전마다 조금 다르다)<pre><code>[1] CPU 텐서 + MPS 텐서
+    RuntimeError: Expected all tensors to be on the same device, but found at least two devices, ...
+    고침: (3,) torch.float32
+[2] float64를 MPS로
+    TypeError: Cannot convert a MPS Tensor to float64 dtype as the MPS framework doesn't ...
+    고침: (4,) torch.float32
+[3] MPS 텐서를 바로 numpy로
+    TypeError: can't convert mps:0 device type tensor to numpy. Use Tensor.cpu() to copy ...
+    고침: (3,) float32
+[4] 채널을 뒤집은 배열(음수 stride)
+    ValueError: At least one stride in the given numpy array is negative, ...
+    고침: (4, 5, 3) torch.uint8
+[5] permute 뒤 view
+    RuntimeError: view size is not compatible with input tensor's size and stride ...
+    고침: (60,) torch.float32
+[6] uint8 텐서의 평균
+    RuntimeError: mean(): could not infer output dtype. ...
+    고침: () torch.float32</code></pre></div>
+        <p>4번은 Day 5의 BGR→RGB 뒤집기에서 바로 만난다. numpy는 <code>::-1</code>을 음수 stride로 표현하지만 텐서는 음수 stride를 허용하지 않는다. <code>.copy()</code>로 다시 늘어놓거나 <code>cv2.cvtColor</code>를 쓴다.</p></li>
+
+      <li><h3>프레임을 모델 입력으로 바꾸고 되돌리기</h3>
+        <p>장치 선택과 시간 측정은 계속 쓰므로 파일을 따로 둔다. <code>sync</code>는 Day 1에서 본 <code>torch.mps.synchronize()</code>를 장치에 맞춰 부른다.</p>
+        <div class="code"><span class="file">labs/day09/device_util.py</span><pre><code>"""Day 9: 장치 선택, 동기화, 시간 측정 도우미."""
+import time
+from collections.abc import Callable
+
+import numpy as np
+import torch
+
+
+def pick_device() -&gt; torch.device:
+    return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+
+
+def sync(device: torch.device) -&gt; None:
+    if device.type == "mps":
+        torch.mps.synchronize()
+
+
+def bench_ms(fn: Callable[[], object], device: torch.device,
+             warmup: int = 10, repeat: int = 100) -&gt; float:
+    """fn을 한 번 부르고 끝날 때까지 걸린 시간의 중앙값(ms)."""
+    for _ in range(warmup):
+        fn()
+    sync(device)
+    times = []
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        fn()
+        sync(device)                    # 제출이 아니라 완료까지 잰다
+        times.append(time.perf_counter() - t0)
+    return float(np.median(times)) * 1000</code></pre></div>
+        <div class="code"><span class="file">labs/day09/frame_to_tensor.py</span><pre><code>"""Day 9: OpenCV 프레임(HWC, BGR, uint8)과 모델 입력(NCHW, RGB, float32) 상호 변환."""
+import numpy as np
+import torch
+
+from device_util import bench_ms, pick_device
+
+
+def to_input(frame: np.ndarray, device: torch.device) -&gt; torch.Tensor:
+    t = torch.from_numpy(frame).to(device)      # uint8인 채로 옮긴다
+    t = t.flip(2)                               # BGR -&gt; RGB. flip은 새 텐서를 만든다
+    t = t.permute(2, 0, 1).unsqueeze(0)         # HWC -&gt; CHW -&gt; 1CHW
+    return t.float() / 255
+
+
+def to_frame(x: torch.Tensor) -&gt; np.ndarray:
+    t = (x[0] * 255).round().clamp(0, 255).to(torch.uint8)
+    t = t.permute(1, 2, 0).flip(2)              # CHW -&gt; HWC, RGB -&gt; BGR
+    return t.contiguous().cpu().numpy()         # OpenCV가 읽을 수 있는 연속 배열로
+
+
+def move_then_cast(frame: np.ndarray, device: torch.device) -&gt; torch.Tensor:
+    return torch.from_numpy(frame).to(device).float() / 255
+
+
+def cast_then_move(frame: np.ndarray, device: torch.device) -&gt; torch.Tensor:
+    return (torch.from_numpy(frame).float() / 255).to(device)
+
+
+def main() -&gt; None:
+    device = pick_device()
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 256, (480, 640, 3), dtype=np.uint8)
+
+    x = to_input(frame, device)
+    print("frame:", frame.shape, frame.dtype, frame.nbytes, "bytes")
+    print("input:", tuple(x.shape), x.dtype, x.device, x.numel() * x.element_size(), "bytes")
+    print(f"range: {x.min().item():.3f} ~ {x.max().item():.3f}")
+
+    back = to_frame(x)
+    print("왕복 뒤 원본과 같은가:", np.array_equal(frame, back))
+
+    for fn in (move_then_cast, cast_then_move):
+        ms = bench_ms(lambda: fn(frame, device), device)
+        print(f"{fn.__name__:&lt;16}{ms:7.3f} ms")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day09/frame_to_tensor.py</code></pre></div>
+        <div class="out">예상 출력(시간은 직접 잰 값으로 채운다)<pre><code>frame: (480, 640, 3) uint8 921600 bytes
+input: (1, 3, 480, 640) torch.float32 mps:0 3686400 bytes
+range: 0.000 ~ 1.000
+왕복 뒤 원본과 같은가: True
+move_then_cast    x.xxx ms
+cast_then_move    x.xxx ms</code></pre></div>
+        <p>왕복 결과가 원본과 같으면 채널 순서, 축 순서, 값 범위가 모두 맞다는 뜻이다. 전처리 함수를 만들 때마다 이런 되돌리기 검사를 붙이면 "돌아가기는 하는데 정확도가 낮은" 버그를 일찍 잡는다. 두 시간의 차이가 작다면 건너는 양이 이 크기에서는 병목이 아니라는 뜻이다.</p></li>
+
+      <li><h3>Day 8의 순전파를 CPU와 MPS에서 돌리기</h3>
+        <p>같은 가중치로 numpy, PyTorch CPU, PyTorch MPS의 결과를 비교하고, 배치 크기에 따른 시간을 잰다. 순전파 코드는 <code>np.maximum</code>이 <code>torch.relu</code>로 바뀐 것 말고는 어제와 같다.</p>
+        <div class="code"><span class="file">labs/day09/forward_device.py</span><pre><code>"""Day 9: 같은 2층 신경망을 numpy, PyTorch CPU, PyTorch MPS로 계산해 비교한다."""
+import numpy as np
+import torch
+
+from device_util import bench_ms, pick_device
+
+D = 256                                 # 16x16 이미지를 편 길이
+H = 512                                 # 숨은 뉴런. 시간 차이를 보려고 어제보다 늘렸다
+
+
+def init_params(rng: np.random.Generator) -&gt; dict[str, np.ndarray]:
+    return {
+        "W1": rng.normal(0, np.sqrt(2 / D), (D, H)),
+        "b1": np.zeros(H),
+        "W2": rng.normal(0, np.sqrt(1 / H), (H, 1)),
+        "b2": np.zeros(1),
+    }
+
+
+def forward_np(p: dict[str, np.ndarray], x: np.ndarray) -&gt; np.ndarray:
+    a1 = np.maximum(x @ p["W1"] + p["b1"], 0)
+    return (a1 @ p["W2"] + p["b2"])[:, 0]
+
+
+def forward_torch(p: dict[str, torch.Tensor], x: torch.Tensor) -&gt; torch.Tensor:
+    a1 = torch.relu(x @ p["W1"] + p["b1"])
+    return (a1 @ p["W2"] + p["b2"])[:, 0]
+
+
+def to_device(a: np.ndarray, device: torch.device) -&gt; torch.Tensor:
+    return torch.from_numpy(a).float().to(device)       # float64 -&gt; float32 -&gt; 장치
+
+
+def main() -&gt; None:
+    rng = np.random.default_rng(0)
+    params = init_params(rng)
+    cpu, best = torch.device("cpu"), pick_device()
+    devices = [cpu] if best == cpu else [cpu, best]
+    placed = {d.type: {k: to_device(v, d) for k, v in params.items()} for d in devices}
+
+    x = rng.normal(0, 1, (32, D))
+    answer = forward_np(params, x)
+    for d in devices:
+        out = forward_torch(placed[d.type], to_device(x, d))
+        diff = np.abs(answer - out.cpu().numpy()).max()
+        print(f"{d.type:&lt;4} {tuple(out.shape)} numpy(float64)와 최대 차이 {diff:.1e}")
+
+    print("\n" + f"{'batch':&gt;7}" + "".join(f"{d.type + ' ms':&gt;10}" for d in devices))
+    for n in (1, 32, 1024, 16384):
+        xb = rng.normal(0, 1, (n, D))
+        row = f"{n:&gt;7}"
+        for d in devices:
+            t = to_device(xb, d)
+            p = placed[d.type]
+            row += f"{bench_ms(lambda: forward_torch(p, t), d):&gt;10.3f}"
+        print(row)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day09/forward_device.py</code></pre></div>
+        <div class="out">예상 출력(대략, 차이의 크기는 1e-6 안팎이고 시간은 직접 잰 값으로 채운다)<pre><code>cpu  (32,) numpy(float64)와 최대 차이 x.xe-07
+mps  (32,) numpy(float64)와 최대 차이 x.xe-07
+
+  batch    cpu ms    mps ms
+      1     x.xxx     x.xxx
+     32     x.xxx     x.xxx
+   1024     x.xxx     x.xxx
+  16384     x.xxx     x.xxx</code></pre></div>
+        <p>float32는 유효 숫자가 약 7자리라 결과가 비트 단위로 같지는 않다. 장치가 바뀌면 덧셈 순서도 달라진다. 그래서 비교할 때는 <code>==</code>가 아니라 허용 오차를 쓴다. 시간에서는 배치 1에서 MPS가 불리하고 배치가 커질수록 유리해지는 경향을 확인한다. 명령을 GPU 큐에 넣고 기다리는 고정 비용을 계산량이 덮어야 이득이 난다.</p></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><code>frame_to_tensor.py</code>의 프레임 크기를 1080×1920으로 바꾸고 두 순서의 시간을 다시 잰다. 건너는 바이트를 먼저 계산해 적은 뒤, 시간이 바이트에 비례해 늘었는지 비교한다.</li>
+        <li><code>device_util.py</code>의 반복문 안에 있는 <code>sync(device)</code>를 지우고 <code>forward_device.py</code>를 돌린다. 배치 16384의 MPS 시간이 어떻게 달라지는지 적고, 그 값이 무엇을 잰 것인지 한 줄로 쓴다. 확인한 뒤에는 되돌려 놓는다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 캡처 루프가 버퍼 하나를 재사용하며 프레임을 덮어쓴다. 매번 <code>torch.from_numpy(buf)</code>를 리스트에 모았더니 모든 텐서가 마지막 프레임이 되었다. 이유와 고치는 법은?</p>
+        <details><summary>답 보기</summary>모든 텐서가 같은 버퍼를 가리키기 때문이다. 콜백에서 받은 포인터를 복사하지 않고 큐에 넣은 것과 같은 버그다. <code>torch.tensor(buf)</code>나 <code>torch.from_numpy(buf).clone()</code>으로 복사해 둔다. MPS로 옮긴다면 <code>.to("mps")</code>가 이미 복사이므로 따로 clone할 필요가 없다.</details></div>
+      <div class="q"><p>2. <code>np.random.default_rng(0).normal(size=(3, 3))</code>으로 만든 배열을 MPS로 옮기려 한다. 바로 <code>torch.from_numpy(a).to("mps")</code>를 부르면 어떻게 되고, 어떻게 고치는가?</p>
+        <details><summary>답 보기</summary>numpy의 실수 기본값이 float64이고 <code>from_numpy</code>는 dtype을 그대로 이어받는다. MPS는 float64를 지원하지 않으므로 TypeError가 난다. <code>torch.from_numpy(a).float().to("mps")</code>처럼 CPU에서 먼저 float32로 바꾼다.</details></div>
+      <div class="q"><p>3. [480, 640, 3] 텐서를 <code>permute(2, 0, 1)</code>로 바꾸는 비용과, 그 뒤에 <code>contiguous()</code>를 부르는 비용은 어떻게 다른가?</p>
+        <details><summary>답 보기</summary>permute는 헤더의 shape와 stride만 바꾸므로 이미지 크기와 관계없이 거의 비용이 없다. <code>contiguous()</code>는 메모리 순서가 CHW와 다르므로 새 버퍼를 잡고 921,600개 원소를 모두 옮긴다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.from_numpy.html">PyTorch 문서: torch.from_numpy</a></li>
+      <li><a href="https://docs.pytorch.org/docs/stable/tensor_view.html">PyTorch 문서: Tensor Views (버퍼를 공유하는 연산 목록)</a></li>
+      <li><a href="https://docs.pytorch.org/docs/stable/notes/mps.html">PyTorch 문서: MPS 백엔드 노트</a></li>
+    </ul>
+    <p class="license">라이선스: 오늘 쓰는 numpy(BSD 계열), OpenCV(Apache-2.0), PyTorch(BSD 계열)는 모두 상용 사용이 가능하다. 사전학습 모델과 외부 데이터셋은 쓰지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 10. autograd와 선형회귀 직접 구현: 어제 손으로 쓴 역전파를 자동미분에 맡기고, 학습 루프를 텐서로 다시 쓴다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const COUNT=640*480*3, SIZE={uint8:1,float32:4,float64:8}, MAX=7, WR=[99,7,42,130];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const mb=b=>(b/1e6).toFixed(2)+' MB';
+const CODE={
+  from_numpy:v=>`torch.from_numpy(${v})`,
+  tensor:v=>`torch.tensor(${v})`,
+  float:v=>`${v}.float()`,
+  mps:v=>`${v}.to("mps")`,
+  cpu:v=>`${v}.cpu()`,
+  numpy:v=>`${v}.numpy()`
+};
+// 각 호출이 한 일: t 한 줄 요약, d 설명, c C++ 비유
+const HOW={
+  src:{t:'numpy 배열 a에서 시작한다',d:'numpy가 CPU 메모리에 잡은 버퍼다. 아직 PyTorch는 관여하지 않았다.',c:'std::vector가 자기 버퍼를 갖고 있는 상태'},
+  wrap:{t:'새 버퍼 없이 같은 메모리를 가리키는 텐서를 만들었다',d:'헤더(shape, stride, dtype)만 새로 만들고 데이터는 a의 버퍼를 그대로 쓴다. dtype도 이어받는다.',c:'같은 데이터를 가리키는 cv::Mat 헤더를 하나 더 만든 것'},
+  dup:{t:'CPU에 새 버퍼를 잡고 값을 복사했다',d:'torch.tensor는 항상 복사한다. 이후 원본을 고쳐도 이 텐서는 바뀌지 않는다.',c:'cv::Mat::clone(), 또는 std::vector 복사 생성'},
+  cast:{t:'float32 버퍼를 새로 잡고 값을 변환해 채웠다',d:'원소 크기가 달라지므로 같은 버퍼를 쓸 수 없다. 원본이 있던 장치에서 변환한다.',c:'새 vector<float>에 static_cast로 하나씩 채우는 루프'},
+  same:{t:'이미 조건이 맞아서 자기 자신을 돌려줬다',d:'dtype이나 장치가 이미 요청과 같으면 PyTorch는 복사하지 않는다. 이름만 하나 더 생긴다.',c:'참조를 그대로 return한 것'},
+  up:{t:'MPS 버퍼를 새로 잡고 값을 복사했다',d:'CPU와 GPU가 같은 메모리 칩을 쓰지만 PyTorch는 장치별로 버퍼를 따로 관리한다. 원본과는 끊어진다.',c:'다른 할당자가 준 버퍼로 memcpy한 것'},
+  down:{t:'CPU 버퍼를 새로 잡고 결과를 가져왔다',d:'앞서 큐에 넣은 GPU 작업이 끝날 때까지 기다린 뒤 복사한다.',c:'비동기 작업의 완료를 기다리고 결과를 복사해 받는 future.get()'},
+  view:{t:'새 버퍼 없이 같은 메모리를 가리키는 ndarray를 만들었다',d:'CPU 텐서의 버퍼를 numpy가 함께 쓴다. 배열에 쓰면 텐서도 바뀐다.',c:'같은 포인터를 다른 타입의 헤더로 감싼 것'}
+};
+const ERR={
+  f64:{k:'TypeError',t:'MPS는 float64를 지원하지 않는다',m:'Cannot convert a MPS Tensor to float64 dtype as the MPS framework doesn\'t support float64. Please use float32 instead.',w:'Metal의 셰이더 언어에 배정밀도 실수형이 없다. 옮기는 순간 바로 막힌다.',f:'먼저 .float()를 눌러 float32로 바꾼 뒤 .to("mps")를 누른다.'},
+  np:{k:'TypeError',t:'numpy는 MPS 버퍼를 읽을 수 없다',m:'can\'t convert mps:0 device type tensor to numpy. Use Tensor.cpu() to copy the tensor to host memory first.',w:'ndarray는 CPU 메모리만 가리킬 수 있다. PyTorch는 비싼 복사를 몰래 하지 않고 오류를 낸다.',f:'먼저 .cpu()를 눌러 CPU로 가져온 뒤 .numpy()를 누른다.'}
+};
+const PRE={
+  move:{dt:'uint8',ops:['from_numpy','mps','float']},
+  cast:{dt:'uint8',ops:['from_numpy','float','mps']},
+  round:{dt:'uint8',ops:['from_numpy','mps','float','cpu','numpy']},
+  f64:{dt:'float64',ops:['from_numpy','mps']}
+};
+const fresh=dt=>({
+  vars:[{name:'a',np:true,dt,buf:0,code:'np.ndarray',how:'src'}],
+  bufs:[{row:0,dev:'cpu',dt,v:[12,200,255,64]}],
+  sel:0,err:null,hot:-1,made:0,moved:0,w:0,msg:''
+});
+let S=fresh('uint8'),hist=[],preset='move';
+const snap=()=>hist.push(JSON.stringify(S));
+const devOf=v=>S.bufs[v.buf].dev;
+
+function alloc(row,dev,dt,from){
+  S.bufs.push({row,dev,dt,v:S.bufs[from].v.slice()});
+  S.made+=COUNT*SIZE[dt];
+  if(S.bufs[from].dev!==dev)S.moved+=COUNT*SIZE[dt];
+  return S.bufs.length-1;
+}
+function apply(op){
+  const x=S.vars[S.sel],row=S.vars.length;
+  if(row>=MAX)return;
+  snap();
+  S.err=null;S.hot=-1;S.msg='';
+  const dev=devOf(x),code=CODE[op](x.name);
+  if(op==='mps'&&dev==='cpu'&&x.dt==='float64'){S.err={id:'f64',code};return}
+  if(op==='numpy'&&dev==='mps'){S.err={id:'np',code};return}
+  const v={name:(op==='numpy'?'n':'t')+row,np:op==='numpy',dt:x.dt,buf:x.buf,code,how:'same'};
+  if(op==='from_numpy')v.how='wrap';
+  else if(op==='numpy')v.how='view';
+  else if(op==='tensor'){v.how='dup';v.buf=alloc(row,'cpu',x.dt,x.buf)}
+  else if(op==='float'&&x.dt!=='float32'){v.how='cast';v.dt='float32';v.buf=alloc(row,dev,'float32',x.buf)}
+  else if(op==='mps'&&dev!=='mps'){v.how='up';v.buf=alloc(row,'mps',x.dt,x.buf)}
+  else if(op==='cpu'&&dev!=='cpu'){v.how='down';v.buf=alloc(row,'cpu',x.dt,x.buf)}
+  S.vars.push(v);
+  S.sel=row;
+}
+function writeFirst(){
+  snap();
+  const x=S.vars[S.sel],val=WR[S.w%WR.length];
+  S.w++;S.err=null;S.hot=x.buf;
+  S.bufs[x.buf].v[0]=val;
+  const yes=S.vars.filter(v=>v.buf===x.buf).map(v=>v.name);
+  const no=S.vars.filter(v=>v.buf!==x.buf).map(v=>v.name);
+  S.msg=`${x.name}[0, 0, 0] = ${val} 실행. 값이 바뀐 변수: ${yes.join(', ')}. `+(no.length?`그대로인 변수: ${no.join(', ')}`:'그대로인 변수는 없다');
+}
+
+const Y=i=>30+i*48;
+const num=(v,dt)=>dt==='uint8'?String(v):v+'.0';
+function draw(){
+  let h='<rect class="colc" x="172" y="0" width="158" height="370" rx="4"/><rect class="colm" x="346" y="0" width="158" height="370" rx="4"/>'+
+    '<text class="hd" x="4" y="19">변수</text><text class="hd" x="180" y="19">CPU 쪽 버퍼</text><text class="hd m" x="354" y="19">MPS 쪽 버퍼</text>';
+  // 고른 변수의 선을 맨 위에 그린다
+  const order=S.vars.map((_,i)=>i).sort((p,q)=>(p===S.sel)-(q===S.sel));
+  for(const i of order){
+    const b=S.bufs[S.vars[i].buf],m=b.dev==='mps';
+    h+=`<path class="ln${i===S.sel?' sel':''}" d="M154 ${Y(i)+14}H${m?338:164}V${Y(b.row)+14}H${m?353:179}"/>`;
+  }
+  S.bufs.forEach((b,k)=>{
+    const m=b.dev==='mps',x0=m?353:179,y=Y(b.row);
+    h+=`<g class="${m?'m':'c'}">`+b.v.map((v,j)=>`<g class="cell${S.hot===k&&j===0?' hot':''}"><rect x="${x0+j*36}" y="${y+2}" width="36" height="24"/><text class="cd" x="${x0+j*36+18}" y="${y+18}" text-anchor="middle">${num(v,b.dt)}</text></g>`).join('')+
+      `<text class="bl" x="${x0}" y="${y+39}">버퍼 ${k+1} · ${b.dt} · ${mb(COUNT*SIZE[b.dt])}</text></g>`;
+  });
+  S.vars.forEach((v,i)=>{
+    const y=Y(i),kind=v.np?'ndarray':'Tensor';
+    h+=`<g class="var${i===S.sel?' sel':''}${v.buf===S.hot?' hot':''}" data-i="${i}" tabindex="0" role="button" aria-pressed="${i===S.sel}" aria-label="${esc(`변수 ${v.name}, ${kind} ${v.dt}, ${devOf(v)}, 버퍼 ${v.buf+1}`)}"><rect x="2" y="${y}" width="152" height="42" rx="4"/>`+
+      `<text class="nm" x="10" y="${y+17}">${v.name}</text><text class="ty" x="147" y="${y+17}" text-anchor="end">${kind} ${v.dt}</text><text class="cd" x="10" y="${y+34}">${esc(v.code)}</text></g>`;
+  });
+  if(S.err){
+    const y=Y(S.vars.length);
+    h+=`<g class="bad"><rect x="2" y="${y}" width="152" height="42" rx="4"/><text class="nm" x="10" y="${y+17}" font-size="13" font-weight="600">${ERR[S.err.id].k}</text><text class="cd" x="10" y="${y+34}">${esc(S.err.code)}</text></g>`;
+  }
+  const svg=$('mem'),had=svg.contains(document.activeElement);
+  svg.innerHTML=h;
+  if(had){const g=svg.querySelector('.var.sel');if(g)g.focus()}
+}
+function detail(){
+  if(S.err){
+    const e=ERR[S.err.id];
+    $('det').innerHTML=`<h2>${esc(e.t)}</h2><div class="mod"><code>${esc(S.err.code)}</code></div><dl>`+
+      `<dt>${esc(e.k)}</dt><dd><code>${esc(e.m)}</code></dd><dt>이유</dt><dd>${esc(e.w)}</dd><dt>고치는 법</dt><dd class="hook">${esc(e.f)}</dd></dl>`;
+    return;
+  }
+  const v=S.vars[S.sel],b=S.bufs[v.buf],w=HOW[v.how];
+  const mates=S.vars.filter((o,i)=>o.buf===v.buf&&i!==S.sel).map(o=>o.name);
+  $('det').innerHTML=`<h2>${esc(v.name)} · ${v.np?'numpy.ndarray':'torch.Tensor'}</h2><div class="mod"><code>${esc(v.how==='src'?'a':v.name+' = '+v.code)}</code></div><dl>`+
+    `<dt>이 호출이 한 일</dt><dd>${esc(w.d)}</dd>`+
+    `<dt>dtype · 장치 · 용량</dt><dd><code>${v.dt}</code> · <code>${b.dev}</code> · ${COUNT.toLocaleString('en-US')} × ${SIZE[b.dt]}바이트 = ${mb(COUNT*SIZE[b.dt])}</dd>`+
+    `<dt>버퍼를 함께 쓰는 변수</dt><dd class="${mates.length?'hook':''}">${mates.length?esc(mates.join(', '))+'. 하나에 쓰면 모두 바뀐다':'없음. 고쳐도 다른 변수에 영향이 없다'}</dd>`+
+    `<dt>C++로 치면</dt><dd>${esc(w.c)}</dd></dl>`;
+}
+function render(){
+  draw();detail();
+  const v=S.vars[S.sel],full=S.vars.length>=MAX;
+  if(S.err)$('now').innerHTML='<span>오류</span>'+esc(ERR[S.err.id].t+'. 새 변수는 만들어지지 않았다.');
+  else if(S.msg)$('now').innerHTML='<span>쓰기</span>'+esc(S.msg);
+  else $('now').innerHTML=`<span>${esc(v.name)}</span>`+esc(HOW[v.how].t+(full?'. 칸이 다 찼으니 되돌리거나 처음으로 간다.':''));
+  $('made').textContent=mb(S.made);
+  $('moved').textContent=mb(S.moved);
+  document.querySelectorAll('#ops button').forEach(b=>{
+    const needNp=b.dataset.o==='from_numpy'||b.dataset.o==='tensor';
+    b.disabled=full||needNp!==v.np;
+    b.textContent=CODE[b.dataset.o](v.name);
+  });
+  $('write').textContent=v.name+'의 첫 값 바꾸기';
+  $('undo').disabled=!hist.length;
+  document.querySelectorAll('#presets button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===preset));
+  document.querySelectorAll('#dts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.d===S.vars[0].dt));
+}
+function runPreset(name){
+  preset=name;hist=[];
+  S=fresh(PRE[name].dt);
+  PRE[name].ops.forEach(apply);
+  render();
+}
+function pick(i){S.sel=i;S.err=null;S.msg='';S.hot=-1;render()}
+
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(b)runPreset(b.dataset.p)});
+$('dts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;preset='';hist=[];S=fresh(b.dataset.d);render()});
+$('ops').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;preset='';apply(b.dataset.o);render()});
+$('write').addEventListener('click',()=>{writeFirst();render()});
+$('undo').addEventListener('click',()=>{if(!hist.length)return;preset='';S=JSON.parse(hist.pop());render()});
+$('reset').addEventListener('click',()=>{preset='';hist=[];S=fresh(S.vars[0].dt);render()});
+$('mem').addEventListener('click',e=>{const g=e.target.closest('.var');if(g)pick(+g.dataset.i)});
+$('mem').addEventListener('keydown',e=>{
+  const g=e.target.closest('.var');
+  if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();pick(+g.dataset.i)}
+});
+runPreset('move');
+}
+</script>
+</body>
+</html>
