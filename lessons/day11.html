@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 11. nn.Module·옵티마이저·학습 루프 표준형 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 학습 루프 코드와 손실 곡선 그림 */
+#dia{max-width:620px}
+#dia text{fill:var(--ink)}
+.blk{fill:var(--u)}
+.ln,.ch{cursor:pointer}
+.ln rect{fill:transparent;stroke:transparent;stroke-width:2}
+#dia .cd{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:13px}
+.ln.df .cd{font-weight:600}
+.ln.cut .cd{text-decoration:line-through;opacity:.55}
+#dia .tag{font-size:12px;font-weight:600;fill:var(--ac)}
+.ln.sel rect{stroke:var(--ac2)}
+.ln.on rect{fill:var(--ac);stroke:var(--ac)}
+#dia .ln.on text{fill:#fff;opacity:1}
+.tile rect{fill:var(--ul);stroke:var(--line);stroke-width:1.5}
+.tile.hot rect{stroke:var(--ac);stroke-width:3}
+#dia .tl{font-size:11.5px;fill:var(--mut)}
+.tv{font-size:15px;font-weight:600}
+.ch .fr{fill:transparent;stroke:var(--line);stroke-width:1.5}
+.ch.sel .fr{stroke:var(--ac2);stroke-width:3}
+.gr{stroke:var(--line);stroke-width:1}
+#dia .sm{font-size:12px;fill:var(--mut)}
+#dia .ca{font-size:12px;font-weight:600;fill:var(--ac)}
+#dia .cb{font-size:12px;font-weight:600;fill:var(--ac2)}
+.lt,.lv{fill:none;stroke-width:2.5;stroke-linejoin:round}
+.lt{stroke:var(--ac)}
+.lv{stroke:var(--ac2)}
+.gh{opacity:.32;stroke-width:1.5}
+.cur{stroke:var(--ink);stroke-width:1.5}
+.dt{fill:var(--ac);stroke:var(--bg);stroke-width:1.5}
+.dv{fill:var(--ac2);stroke:var(--bg);stroke-width:1.5}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 11 / 70 · 2주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 11 · nn.Module·옵티마이저·학습 루프 표준형</p>
+  <h1>여섯 호출 중 하나를 빠뜨려도 학습 루프는 오류 없이 끝까지 돈다</h1>
+  <p class="lead"><b>재생</b>을 누르면 학습 함수와 평가 함수가 한 줄씩 실행되고 모드, 기울기, 가중치, 손실이 실제 값으로 바뀐다. 위쪽 버튼으로 호출 하나를 <b>빼면</b> 40에폭을 다시 학습해, 제대로 쓴 루프의 곡선(흐린 선)과 나란히 그린다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li><code>nn.Module</code>이 파라미터를 모으는 규칙을 확인하고 모델 클래스를 만든다</li>
+      <li>SGD·모멘텀·AdamW의 갱신식을 직접 써서 PyTorch 결과와 맞춘다</li>
+      <li>분류와 회귀에 똑같이 쓰는 학습·평가 함수를 작성한다</li></ul></li>
+    <li><span class="lab">예상 시간</span>80분</li>
+    <li><span class="lab">준비물</span>Day 1에서 만든 <code>.venv</code>, Day 8의 <code>shapes.py</code>. 추가 설치와 다운로드는 없음</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="cuts" role="group" aria-label="빼 볼 호출">
+      <button data-k="" aria-pressed="true">모두 있음</button>
+      <button data-k="tr" aria-pressed="false">train() 뺌</button>
+      <button data-k="zg" aria-pressed="false">zero_grad() 뺌</button>
+      <button data-k="bw" aria-pressed="false">backward() 뺌</button>
+      <button data-k="st" aria-pressed="false">step() 뺌</button>
+      <button data-k="ev" aria-pressed="false">eval() 뺌</button>
+      <button data-k="ng" aria-pressed="false">no_grad() 뺌</button>
+    </div>
+    <div class="ctl" id="opts" role="group" aria-label="옵티마이저">
+      <button data-o="sgd" aria-pressed="true">SGD</button>
+      <button data-o="mom" aria-pressed="false">SGD + 모멘텀</button>
+      <button data-o="adamw" aria-pressed="false">AdamW</button>
+    </div>
+    <label class="slider"><span>학습률 lr <output id="lro"></output></span>
+      <input type="range" id="lr" min="-3.5" max="0.5" step="0.25" value="-0.5" aria-label="학습률, 로그 눈금"></label>
+    <label class="slider"><span>에폭 <output id="epo"></output></span>
+      <input type="range" id="ep" min="1" max="40" step="1" value="2" aria-label="들여다볼 에폭"></label>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전 줄</button>
+      <button id="next">다음 줄</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 440 584" role="group" aria-label="위는 학습 함수와 평가 함수의 코드, 가운데는 모드·기울기·가중치·손실의 현재 값, 아래는 40에폭 동안의 학습 손실과 검증 손실 곡선"></svg>
+      <figcaption>평면 위의 점이 원 안쪽인지 맞히는 예시 문제를 브라우저가 실제로 학습한다. 모델은 2 → 16(ReLU, 드롭아웃 30%) → 1이고 파라미터는 65개, 학습 점과 검증 점은 160개씩, 배치는 16이다. 기울기와 가중치 칸은 마지막 층의 편향 <code>out.bias</code> 하나를 보여 준다. 그래프에서 1보다 큰 손실은 위쪽 테두리에 붙여 그린다. 옵티마이저를 바꾸면 학습률은 그 옵티마이저의 시작값으로 돌아간다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>nn.Module은 멤버로 넣은 파라미터를 스스로 찾아 준다</h2>
+    <p class="sub">Day 10에서는 <code>w</code>와 <code>b</code>를 변수로 들고 다니며 하나씩 갱신했다. 층이 늘면 이 방식은 버티지 못한다. <code>nn.Module</code>은 <code>self.fc1 = …</code>처럼 대입하는 순간을 가로채(<code>__setattr__</code>) 이름표와 함께 등록한다. C++이라면 멤버마다 등록 매크로를 붙여야 할 일이다.</p>
+    <div class="bufs">
+      <div><div class="big">nn.Parameter</div><p style="color:var(--kmut)">학습할 텐서다. <code>requires_grad</code>가 켜진 채로 만들어지고 <code>model.parameters()</code>에 나온다.</p></div>
+      <div><div class="big">버퍼</div><p style="color:var(--kmut)"><code>register_buffer</code>로 넣는다. 학습하지 않지만 모델과 함께 옮기고 저장할 값이다. 정규화 평균이 대표적이다.</p></div>
+      <div><div class="big">하위 모듈</div><p style="color:var(--kmut)"><code>nn.Linear</code> 같은 다른 Module이다. 트리를 이루고, 이름은 <code>fc1.weight</code>처럼 점으로 이어진다.</p></div>
+    </div>
+    <p>사람이 쓰는 것은 두 함수다. <code>__init__</code>에서 부품을 만들고 <code>forward</code>에서 연결한다. 부를 때는 <code>model.forward(x)</code>가 아니라 <code>model(x)</code>로 쓴다. 그래야 등록해 둔 훅까지 함께 실행된다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>등록되지 않은 텐서는 옮겨지지도, 학습되지도, 저장되지도 않는다</h2>
+    <p class="sub">옵티마이저, 장치 이동, 저장이 모두 같은 등록 목록을 본다. 목록에 없으면 셋 다 빠진다.</p>
+    <table>
+      <thead><tr><th>멤버로 넣은 것</th><th>parameters()</th><th>.to(device)</th><th>state_dict()</th></tr></thead>
+      <tbody>
+        <tr><td><code>nn.Parameter(t)</code></td><td>나온다</td><td>옮긴다</td><td>저장한다</td></tr>
+        <tr><td><code>nn.Linear(…)</code></td><td>안의 것이 모두 나온다</td><td>옮긴다</td><td>저장한다</td></tr>
+        <tr><td><code>register_buffer("mean", t)</code></td><td>나오지 않는다</td><td>옮긴다</td><td>저장한다</td></tr>
+        <tr><td><code>self.t = torch.ones(1)</code></td><td>나오지 않는다</td><td>옮기지 않는다</td><td>저장하지 않는다</td></tr>
+        <tr><td><code>self.layers = [nn.Linear(…)]</code></td><td>나오지 않는다</td><td>옮기지 않는다</td><td>저장하지 않는다</td></tr>
+      </tbody>
+    </table>
+    <p>마지막 줄이 가장 흔한 실수다. 파이썬 리스트에 담긴 층은 Module이 들여다보지 않는다. <code>nn.ModuleList([…])</code>나 <code>nn.Sequential(…)</code>을 쓴다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>옵티마이저는 기울기를 구하지 않고, 받은 기울기로 보폭만 정한다</h2>
+    <p class="sub">옵티마이저는 파라미터의 참조 목록과 갱신 규칙을 가진 객체다. <code>backward()</code>와 직접 연결되어 있지 않다. 둘은 <code>.grad</code>라는 공유 버퍼로만 만난다.</p>
+    <div class="steps">
+      <div class="st"><div class="who">SGD</div><div class="what">w ← w − lr·g</div><div>Day 10에서 손으로 쓴 식 그대로다. 기억하는 것이 없다</div></div>
+      <div class="st"><div class="who">SGD + 모멘텀</div><div class="what">v ← 0.9v + g</div><div><code>w ← w − lr·v</code>. 지난 방향을 이어 간다. 기울기가 일정하면 걸음이 최대 10배까지 커지므로 lr을 더 작게 잡는다</div></div>
+      <div class="st"><div class="who">AdamW</div><div class="what">w ← w − lr·m̂/√v̂</div><div>기울기 평균 m을 제곱 평균의 제곱근으로 나눈다. 파라미터마다 보폭이 따로 맞춰진다. 가중치 감쇠는 이 식과 따로 적용한다</div></div>
+    </div>
+    <p>AdamW의 첫 걸음에서는 m̂ = g이고 v̂ = g²이다. 따라서 기울기가 0.001이든 100이든 걸음의 크기는 거의 lr이다. 그림에서 AdamW와 에폭 1을 고르고 <code>opt.step()</code> 줄을 누르면 이 값을 볼 수 있다. 같은 이유로 SGD에서 쓰던 학습률을 AdamW에 그대로 옮기면 안 된다. 흔히 AdamW는 0.001, SGD는 0.01~0.1에서 찾기 시작한다.</p>
+    <p class="note">모멘텀과 AdamW는 파라미터마다 같은 크기의 상태를 한 벌, 두 벌 더 가진다. 학습 메모리가 추론보다 큰 이유 중 하나다. 학습을 중단했다 이어 가려면 모델뿐 아니라 <code>opt.state_dict()</code>도 저장해야 한다(Day 19).</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>eval()은 계산을 바꾸고, no_grad()는 기록을 끈다</h2>
+    <div class="cmp">
+      <div><h3>model.train() / model.eval()</h3>
+        <p><b>바꾸는 것:</b> 층의 동작. 모듈마다 있는 <code>training</code> 플래그를 뒤집는다</p>
+        <p style="color:var(--mut)">드롭아웃은 학습 때만 뉴런을 무작위로 끄고, 배치 정규화는 평가 때 저장해 둔 평균을 쓴다. 플래그일 뿐이라 한 번 바꾸면 다시 바꿀 때까지 유지된다. 기울기 기록은 그대로 켜져 있다.</p></div>
+      <div><h3>with torch.no_grad():</h3>
+        <p><b>바꾸는 것:</b> autograd의 기록. 나온 숫자는 같다</p>
+        <p style="color:var(--mut)">중간값을 붙잡지 않으므로 메모리를 덜 쓴다. 블록을 나가면 원래대로 돌아온다. 드롭아웃은 끄지 않는다. 그래서 평가에는 둘 다 필요하다.</p></div>
+    </div>
+    <h3>평균 손실은 배치 크기로 무게를 줘서 낸다</h3>
+    <p>학습 데이터 200장을 32장씩 나누면 마지막 배치는 8장이다. 배치 평균 7개를 그냥 평균하면 마지막 배치의 한 장은 다른 배치의 한 장보다 4배 무겁게 세어진다. <code>loss * len(x)</code>를 더하고 전체 장수로 나누면 배치 크기를 바꿔도 같은 기준으로 비교할 수 있다.</p>
+    <h3>함수의 인자는 작업마다 바뀌는 것만 남긴다</h3>
+    <table>
+      <thead><tr><th>작업</th><th>모델 출력</th><th>loss_fn</th><th>정답 형식</th></tr></thead>
+      <tbody>
+        <tr><td>회귀(실습 4)</td><td>[N, 1]</td><td><code>nn.MSELoss()</code></td><td>float32, [N, 1]</td></tr>
+        <tr><td>이진 분류(실습 3)</td><td>[N] logit</td><td><code>nn.BCEWithLogitsLoss()</code></td><td>float32, [N], 0 또는 1</td></tr>
+        <tr><td>10종 분류(Day 14)</td><td>[N, 10] logit</td><td><code>nn.CrossEntropyLoss()</code></td><td>int64, [N], 0~9</td></tr>
+      </tbody>
+    </table>
+    <p>아래 두 줄의 손실 함수는 logit을 그대로 받는다. 안에서 sigmoid나 softmax까지 처리하므로 모델 끝에 다시 붙이지 않는다. Day 8에서 <code>logaddexp</code>로 log(0)을 피한 것과 같은 처리가 들어 있다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>모델 클래스를 만들고 등록 목록을 들여다보기</h3>
+        <p>Day 8의 데이터 생성 코드를 오늘 디렉터리로 복사해 쓴다. 모델 구조도 Day 8과 같은 256 → 32 → 1이다.</p>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day11
+cp labs/day08/shapes.py labs/day11/</code></pre></div>
+        <div class="code"><span class="file">labs/day11/model.py</span><pre><code>"""Day 11: 2층 신경망을 nn.Module로 만든다."""
+import torch
+from torch import nn
+
+
+class MLP(nn.Module):
+    def __init__(self, d_in: int, hidden: int, p_drop: float = 0.0,
+                 mean: float = 0.0, std: float = 1.0) -&gt; None:
+        super().__init__()                      # 등록 목록을 만든다. 맨 먼저 부른다
+        self.register_buffer("mean", torch.tensor(float(mean)))
+        self.register_buffer("std", torch.tensor(float(std)))
+        self.fc1 = nn.Linear(d_in, hidden)
+        self.drop = nn.Dropout(p_drop)
+        self.fc2 = nn.Linear(hidden, 1)
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        x = (x - self.mean) / self.std          # 정규화 상수도 모델이 갖고 다닌다
+        x = torch.relu(self.fc1(x))
+        return self.fc2(self.drop(x))[:, 0]     # (N, 1) -&gt; (N,)</code></pre></div>
+        <div class="code"><span class="file">labs/day11/module_tour.py</span><pre><code>"""Day 11: 무엇이 등록되고, train/eval과 no_grad가 무엇을 바꾸는지 확인한다."""
+import torch
+from torch import nn
+
+from model import MLP
+
+
+class Broken(nn.Module):
+    def __init__(self) -&gt; None:
+        super().__init__()
+        self.scale = torch.ones(1)                          # 그냥 텐서
+        self.layers = [nn.Linear(4, 4)]                     # 파이썬 리스트
+
+
+class Fixed(nn.Module):
+    def __init__(self) -&gt; None:
+        super().__init__()
+        self.scale = nn.Parameter(torch.ones(1))
+        self.register_buffer("mean", torch.zeros(1))
+        self.layers = nn.ModuleList([nn.Linear(4, 4)])
+
+
+def count(model: nn.Module) -&gt; int:
+    return sum(p.numel() for p in model.parameters())
+
+
+def main() -&gt; None:
+    model = MLP(256, 32)
+    print("[파라미터]")
+    for name, p in model.named_parameters():
+        print(f"  {name:&lt;12}{tuple(p.shape)!s:&lt;12}{p.numel():&gt;6}")
+    print("  합계", count(model), "/ 버퍼", [n for n, _ in model.named_buffers()])
+
+    print("[등록 여부]")
+    for m in (Broken(), Fixed()):
+        print(f"  {type(m).__name__:&lt;8}{count(m):&gt;3}", list(m.state_dict()))
+
+    print("[모드]")
+    torch.manual_seed(0)
+    drop, ones = nn.Dropout(0.5), torch.ones(8)
+    print("  train", drop(ones).tolist())
+    drop.eval()
+    print("  eval ", drop(ones).tolist())
+
+    print("[기록]")
+    x = torch.zeros(2, 256)
+    model.eval()
+    print("  eval()만      requires_grad", model(x).requires_grad)
+    with torch.no_grad():
+        print("  no_grad()까지 requires_grad", model(x).requires_grad)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day11/module_tour.py</code></pre></div>
+        <div class="out">예상 출력(train 줄에서 0이 나오는 자리는 다를 수 있다)<pre><code>[파라미터]
+  fc1.weight  (32, 256)     8192
+  fc1.bias    (32,)           32
+  fc2.weight  (1, 32)         32
+  fc2.bias    (1,)             1
+  합계 8257 / 버퍼 ['mean', 'std']
+[등록 여부]
+  Broken    0 []
+  Fixed    21 ['scale', 'mean', 'layers.0.weight', 'layers.0.bias']
+[모드]
+  train [0.0, 2.0, 0.0, 2.0, ...]
+  eval  [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+[기록]
+  eval()만      requires_grad True
+  no_grad()까지 requires_grad False</code></pre></div>
+        <p>합계는 Day 8에서 손으로 센 8,257과 같다. <code>nn.Linear</code>의 가중치는 (출력, 입력) 순서라서 Day 8의 <code>W1</code>(256, 32)을 전치한 모양이다. 드롭아웃은 남긴 값을 1/(1 − 0.5) = 2배로 키운다. 그래야 평가 때 다 켜도 합의 평균 크기가 맞는다.</p></li>
+
+      <li><h3>옵티마이저를 직접 써서 PyTorch와 맞추기</h3>
+        <p>옵티마이저의 인터페이스는 <code>step()</code>과 <code>zero_grad()</code> 두 개면 충분하다. 같은 초기값에서 100번 갱신한 뒤 모든 파라미터의 최대 차이를 잰다. 반올림 오차를 줄이려고 float64로 CPU에서 계산한다.</p>
+        <div class="code"><span class="file">labs/day11/optim_check.py</span><pre><code>"""Day 11: SGD, 모멘텀, AdamW를 직접 구현해 torch.optim과 비교한다."""
+import copy
+from collections.abc import Iterable
+
+import torch
+from torch import nn
+
+from model import MLP
+
+
+class MySGD:
+    def __init__(self, params: Iterable[nn.Parameter], lr: float,
+                 momentum: float = 0.0) -&gt; None:
+        self.params = list(params)              # 복사가 아니라 참조다
+        self.lr, self.momentum = lr, momentum
+        self.buf = [torch.zeros_like(p) for p in self.params]
+
+    @torch.no_grad()
+    def step(self) -&gt; None:
+        for p, v in zip(self.params, self.buf):
+            if p.grad is None:                  # backward가 닿지 않은 파라미터는 건너뛴다
+                continue
+            v.mul_(self.momentum).add_(p.grad)
+            p -= self.lr * v
+
+    def zero_grad(self) -&gt; None:
+        for p in self.params:
+            p.grad = None
+
+
+class MyAdamW(MySGD):
+    def __init__(self, params: Iterable[nn.Parameter], lr: float,
+                 betas: tuple[float, float] = (0.9, 0.999),
+                 eps: float = 1e-8, weight_decay: float = 0.01) -&gt; None:
+        super().__init__(params, lr)
+        self.betas, self.eps, self.wd = betas, eps, weight_decay
+        self.sq = [torch.zeros_like(p) for p in self.params]
+        self.t = 0
+
+    @torch.no_grad()
+    def step(self) -&gt; None:
+        self.t += 1
+        b1, b2 = self.betas
+        for p, m, v in zip(self.params, self.buf, self.sq):
+            if p.grad is None:
+                continue
+            p.mul_(1 - self.lr * self.wd)                       # 가중치 감쇠는 따로
+            m.mul_(b1).add_(p.grad, alpha=1 - b1)               # 기울기의 이동 평균
+            v.mul_(b2).addcmul_(p.grad, p.grad, value=1 - b2)   # 제곱의 이동 평균
+            m_hat = m / (1 - b1 ** self.t)                      # 0에서 출발한 치우침 보정
+            v_hat = v / (1 - b2 ** self.t)
+            p -= self.lr * m_hat / (v_hat.sqrt() + self.eps)
+
+
+def train(model: nn.Module, opt, x: torch.Tensor, y: torch.Tensor, steps: int) -&gt; float:
+    loss_fn = nn.BCEWithLogitsLoss()
+    for _ in range(steps):
+        opt.zero_grad()
+        loss = loss_fn(model(x), y)
+        loss.backward()
+        opt.step()
+    return loss.item()
+
+
+def main() -&gt; None:
+    torch.set_default_dtype(torch.float64)
+    torch.manual_seed(0)
+    x = torch.randn(64, 8)
+    y = (x[:, 0] * x[:, 1] &gt; 0).double()
+    base = MLP(8, 16)
+
+    cases = [
+        ("sgd", lambda p: MySGD(p, 0.1), lambda p: torch.optim.SGD(p, lr=0.1)),
+        ("momentum", lambda p: MySGD(p, 0.1, 0.9),
+         lambda p: torch.optim.SGD(p, lr=0.1, momentum=0.9)),
+        ("adamw", lambda p: MyAdamW(p, 0.01), lambda p: torch.optim.AdamW(p, lr=0.01)),
+    ]
+    print(f"{'optimizer':&lt;11}{'mine':&gt;8}{'torch':&gt;8}{'max diff':&gt;11}")
+    for name, make_mine, make_ref in cases:
+        a, b = copy.deepcopy(base), copy.deepcopy(base)
+        la = train(a, make_mine(a.parameters()), x, y, 100)
+        lb = train(b, make_ref(b.parameters()), x, y, 100)
+        diff = max((p - q).abs().max().item() for p, q in zip(a.parameters(), b.parameters()))
+        print(f"{name:&lt;11}{la:&gt;8.4f}{lb:&gt;8.4f}{diff:&gt;11.1e}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day11/optim_check.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>optimizer      mine   torch   max diff
+sgd          0.xxxx  0.xxxx    x.xe-xx
+momentum     0.xxxx  0.xxxx    x.xe-xx
+adamw        0.xxxx  0.xxxx    x.xe-xx</code></pre></div>
+        <p>mine과 torch의 손실이 같고 max diff가 1e-10보다 작으면 식을 맞게 옮긴 것이다. 0이 아닌 값이 나오는 것은 곱셈과 나눗셈의 순서가 다르기 때문이다. <code>train</code> 함수는 직접 만든 것과 PyTorch의 것을 구별하지 않는다. 같은 메서드 이름만 있으면 되므로 C++ 템플릿 인자처럼 동작한다.</p></li>
+
+      <li><h3>학습·평가 함수를 만들고 Day 8 문제를 다시 풀기</h3>
+        <p><code>engine.py</code>가 오늘의 결과물이다. 모델 이름도 데이터 이름도 나오지 않는다. 데이터는 <code>(x, y)</code> 배치를 내주는 객체로만 받으므로, 내일 PyTorch의 <code>DataLoader</code>로 바꿔도 이 파일은 고치지 않는다.</p>
+        <div class="code"><span class="file">labs/day11/engine.py</span><pre><code>"""Day 11: 모델과 데이터에 상관없이 쓰는 학습/평가 함수."""
+import copy
+import math
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+
+import torch
+from torch import nn
+
+Tensor = torch.Tensor
+Loader = Iterable[tuple[Tensor, Tensor]]
+PairFn = Callable[[Tensor, Tensor], Tensor]
+
+
+@dataclass
+class FitResult:
+    best_epoch: int = 0
+    best_loss: float = math.inf
+    history: list[tuple[float, float, float]] = field(default_factory=list)
+
+
+def train_one_epoch(model: nn.Module, loader: Loader, loss_fn: PairFn,
+                    opt: torch.optim.Optimizer, device: torch.device) -&gt; float:
+    model.train()
+    total, count = torch.zeros((), device=device), 0
+    for x, y in loader:
+        x, y = x.to(device), y.to(device)
+        opt.zero_grad()
+        loss = loss_fn(model(x), y)
+        loss.backward()
+        opt.step()
+        total += loss.detach() * len(x)         # 그래프를 떼고 장치 위에서 더한다
+        count += len(x)
+    return total.item() / count                 # GPU를 기다리는 곳은 에폭당 여기 한 번
+
+
+def evaluate(model: nn.Module, loader: Loader, loss_fn: PairFn, device: torch.device,
+             correct_fn: PairFn | None = None) -&gt; tuple[float, float]:
+    """(평균 손실, 정확도)를 돌려준다. correct_fn이 없으면 정확도는 nan이다."""
+    model.eval()
+    total, hits, count = torch.zeros((), device=device), torch.zeros((), device=device), 0
+    with torch.no_grad():
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            total += loss_fn(out, y) * len(x)
+            if correct_fn is not None:
+                hits += correct_fn(out, y)      # 맞힌 개수
+            count += len(x)
+    acc = hits.item() / count if correct_fn is not None else math.nan
+    return total.item() / count, acc
+
+
+def fit(model: nn.Module, train_loader: Loader, val_loader: Loader, loss_fn: PairFn,
+        opt: torch.optim.Optimizer, device: torch.device, epochs: int,
+        correct_fn: PairFn | None = None, log_every: int = 10) -&gt; FitResult:
+    """검증 손실이 가장 낮았던 가중치를 model에 되돌려 놓고 끝낸다."""
+    res = FitResult()
+    best_state = copy.deepcopy(model.state_dict())
+    print(f"{'epoch':&gt;5} {'train':&gt;9} {'val':&gt;9} {'va_acc':&gt;7}")
+    for epoch in range(1, epochs + 1):
+        tl = train_one_epoch(model, train_loader, loss_fn, opt, device)
+        vl, va = evaluate(model, val_loader, loss_fn, device, correct_fn)
+        if not math.isfinite(tl + vl):
+            print(f"{epoch}에폭에서 발산했다. 학습률을 줄일 것")
+            break
+        res.history.append((tl, vl, va))
+        if vl &lt; res.best_loss:
+            res.best_loss, res.best_epoch = vl, epoch
+            best_state = copy.deepcopy(model.state_dict())  # 참조가 아니라 복사
+        if epoch == 1 or epoch % log_every == 0:
+            print(f"{epoch:&gt;5} {tl:&gt;9.4f} {vl:&gt;9.4f} {va:&gt;7.1%}")
+    model.load_state_dict(best_state)
+    return res</code></pre></div>
+        <div class="code"><span class="file">labs/day11/batches.py</span><pre><code>"""Day 11: 텐서 한 쌍을 배치로 잘라 주는 최소 로더. Day 12에서 DataLoader로 바꾼다."""
+from collections.abc import Iterator
+
+import torch
+
+
+class Batches:
+    def __init__(self, x: torch.Tensor, y: torch.Tensor, batch: int,
+                 shuffle: bool, seed: int = 0) -&gt; None:
+        self.x, self.y = x, y
+        self.batch, self.shuffle = batch, shuffle
+        self.gen = torch.Generator().manual_seed(seed)
+
+    def __iter__(self) -&gt; Iterator[tuple[torch.Tensor, torch.Tensor]]:
+        n = len(self.x)
+        # for 문에 들어갈 때마다 불리므로 에폭마다 순서가 새로 섞인다
+        order = torch.randperm(n, generator=self.gen) if self.shuffle else torch.arange(n)
+        for s in range(0, n, self.batch):
+            idx = order[s:s + self.batch]
+            yield self.x[idx], self.y[idx]</code></pre></div>
+        <div class="code"><span class="file">labs/day11/train_shapes.py</span><pre><code>"""Day 11: Day 8의 원/사각형 분류를 engine.py로 다시 학습한다."""
+import argparse
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+
+from batches import Batches
+from engine import evaluate, fit
+from model import MLP
+from shapes import make_dataset, split_indices
+
+TOTAL, N_VAL, N_TEST = 2800, 300, 500           # Day 8과 같은 데이터, 같은 분할
+DEFAULT_LR = {"sgd": 0.02, "momentum": 0.005, "adamw": 0.001}
+
+
+def correct(logit: torch.Tensor, y: torch.Tensor) -&gt; torch.Tensor:
+    return ((logit &gt; 0) == (y &gt; 0.5)).sum()
+
+
+def make_optimizer(name: str, model: nn.Module, lr: float) -&gt; torch.optim.Optimizer:
+    if name == "sgd":
+        return torch.optim.SGD(model.parameters(), lr=lr)
+    if name == "momentum":
+        return torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9)
+    return torch.optim.AdamW(model.parameters(), lr=lr)
+
+
+def parse_args() -&gt; argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--opt", choices=list(DEFAULT_LR), default="sgd")
+    ap.add_argument("--lr", type=float, default=None, help="생략하면 옵티마이저별 시작값")
+    ap.add_argument("--epochs", type=int, default=300)
+    ap.add_argument("--hidden", type=int, default=32)
+    ap.add_argument("--drop", type=float, default=0.0)
+    ap.add_argument("--n-train", type=int, default=200, help="최대 2000")
+    ap.add_argument("--device", choices=["cpu", "mps"], default="cpu")
+    ap.add_argument("--seed", type=int, default=0)
+    return ap.parse_args()
+
+
+def main() -&gt; None:
+    args = parse_args()
+    device = torch.device(args.device)
+    lr = DEFAULT_LR[args.opt] if args.lr is None else args.lr
+    torch.manual_seed(args.seed)
+
+    images, labels = make_dataset(TOTAL, seed=0)
+    pool, val, _ = split_indices(TOTAL, N_VAL, N_TEST, seed=1)
+    train = pool[:args.n_train]
+    x = torch.from_numpy(images.reshape(TOTAL, -1).astype(np.float32) / 255)
+    y = torch.from_numpy(labels.astype(np.float32))
+    mean, std = x[train].mean().item(), x[train].std().item()   # 학습 데이터에서만
+
+    train_loader = Batches(x[train], y[train], 32, shuffle=True, seed=args.seed)
+    val_loader = Batches(x[val], y[val], 256, shuffle=False)
+
+    model = MLP(x.shape[1], args.hidden, args.drop, mean, std).to(device)
+    opt = make_optimizer(args.opt, model, lr)   # 모델을 장치로 옮긴 뒤에 만든다
+    loss_fn = nn.BCEWithLogitsLoss()
+    print(f"{args.opt} lr {lr} / {args.device} / train {len(train)}")
+
+    t0 = time.perf_counter()
+    res = fit(model, train_loader, val_loader, loss_fn, opt, device,
+              args.epochs, correct, log_every=30)
+    print(f"{time.perf_counter() - t0:.2f}초")
+    vl, va = evaluate(model, val_loader, loss_fn, device, correct)
+    print(f"best epoch {res.best_epoch}: val loss {vl:.4f}, val acc {va:.1%}")
+
+    path = Path(f"runs/day11/{args.opt}.pt")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), path)
+
+    again = MLP(x.shape[1], args.hidden).to(device)         # mean, std를 주지 않았다
+    again.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+    vl2, _ = evaluate(again, val_loader, loss_fn, device, correct)
+    print(f"saved {path}, 다시 읽은 모델의 val loss {vl2:.4f}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day11/train_shapes.py
+python labs/day11/train_shapes.py --opt momentum
+python labs/day11/train_shapes.py --opt adamw
+python labs/day11/train_shapes.py --device mps</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>sgd lr 0.02 / cpu / train 200
+epoch     train       val  va_acc
+    1    0.xxxx    0.xxxx   xx.x%
+   30    0.xxxx    0.xxxx   xx.x%
+  ...
+  300    0.xxxx    0.xxxx   xx.x%
+x.xx초
+best epoch xx: val loss 0.xxxx, val acc xx.x%
+saved runs/day11/sgd.pt, 다시 읽은 모델의 val loss 0.xxxx</code></pre></div>
+        <p>볼 곳은 네 군데다.</p>
+        <ul>
+          <li>첫 에폭의 손실이 0.69 부근에서 출발하는지 본다. 크게 벗어나면 입력이나 정답 형식부터 의심한다.</li>
+          <li>Day 8의 최저 검증 손실과 비슷한지 비교한다. 초기값과 섞는 순서가 달라 똑같지는 않다.</li>
+          <li>마지막 두 줄의 검증 손실이 같아야 한다. 다시 읽은 모델에는 평균과 표준편차를 주지 않았는데도 같다면, 버퍼가 가중치와 함께 저장됐다는 뜻이다.</li>
+          <li>CPU와 MPS의 시간을 비교한다. 배치 32에 파라미터 8,257개면 계산이 너무 작아 MPS의 명령 제출 비용이 더 클 수 있다. Day 9의 배치 크기 표와 같은 이야기다.</li>
+        </ul>
+        <p><code>state_dict()</code>는 복사본이 아니라 살아 있는 가중치의 참조를 돌려준다. <code>fit</code>에서 <code>deepcopy</code>를 빼면 "최저 시점의 가중치"가 이후 갱신을 따라 계속 바뀌고, 끝에는 마지막 에폭의 가중치가 된다.</p></li>
+
+      <li><h3>같은 함수로 Day 10의 회귀 풀기</h3>
+        <p>모델, 손실, 데이터만 바꾸고 <code>engine.py</code>는 손대지 않는다. <code>nn.Linear(1, 1)</code>이 바로 <code>w*u + b</code>다.</p>
+        <div class="code"><span class="file">labs/day11/reuse_linreg.py</span><pre><code>"""Day 11: engine.py를 고치지 않고 Day 10의 선형회귀를 푼다."""
+import torch
+from torch import nn
+
+from batches import Batches
+from engine import fit
+
+
+def make_data(n: int, seed: int) -&gt; tuple[torch.Tensor, torch.Tensor]:
+    gen = torch.Generator().manual_seed(seed)
+    distance = 0.4 + 1.6 * torch.rand(n, generator=gen)     # 0.4~2.0 m
+    u = 1.0 / distance
+    width = 96.0 * u + 4.0 + 3.0 * torch.randn(n, generator=gen)
+    return u[:, None], width[:, None]                       # 둘 다 (N, 1)
+
+
+def main() -&gt; None:
+    torch.manual_seed(0)
+    x, y = make_data(250, seed=0)
+    train_loader = Batches(x[:200], y[:200], 20, shuffle=True)
+    val_loader = Batches(x[200:], y[200:], 50, shuffle=False)
+
+    model = nn.Linear(1, 1)
+    opt = torch.optim.SGD(model.parameters(), lr=0.05)
+    res = fit(model, train_loader, val_loader, nn.MSELoss(), opt,
+              torch.device("cpu"), epochs=100, log_every=20)
+    print(f"w {model.weight.item():.2f}, b {model.bias.item():.2f}, "
+          f"best epoch {res.best_epoch}, val loss {res.best_loss:.2f}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day11/reuse_linreg.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>epoch     train       val  va_acc
+    1 xxxx.xxxx  xxx.xxxx    nan%
+   20   xx.xxxx   xx.xxxx    nan%
+  ...
+  100    x.xxxx   xx.xxxx    nan%
+w 9x.xx, b x.xx, best epoch xx, val loss x.xx</code></pre></div>
+        <p>w는 96, b는 4 근처, 손실은 잡음의 분산인 9 근처에서 멈춰야 한다. 검증 점이 50개뿐이라 검증 손실은 9에서 몇 정도 벗어날 수 있다. 회귀에는 정확도가 없으므로 <code>va_acc</code>는 nan이 정상이다.</p></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><code>train_shapes.py --n-train 32 --epochs 500 --opt adamw</code>를 돌린다. 배치 하나뿐인 데이터를 외워 학습 손실이 0에 가까워져야 한다. 새 모델이나 새 데이터를 붙일 때 가장 먼저 하는 점검이다. 여기서 손실이 내려가지 않으면 학습률보다 코드를 먼저 의심한다.</li>
+        <li><code>--drop 0.5</code>로 학습한 결과를 적는다. 그다음 <code>engine.py</code>의 <code>model.eval()</code>을 주석으로 막고 다시 돌린다. <code>best epoch</code> 줄과 마지막 줄의 검증 손실이 여전히 같은지 비교하고 이유를 한 줄로 쓴다. 마지막에 만든 <code>again</code>의 드롭아웃 비율이 얼마인지도 함께 본다. 확인한 뒤에는 되돌린다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. 학습을 마친 모델에 같은 이미지를 넣는데 부를 때마다 점수가 조금씩 다르다. <code>with torch.no_grad():</code>로 감쌌는데도 그렇다. 원인은?</p>
+        <details><summary>답 보기</summary><code>model.eval()</code>을 부르지 않아 드롭아웃이 켜져 있다. <code>no_grad()</code>는 기록만 끄고 층의 동작은 바꾸지 않는다. 모듈은 만들어질 때 학습 모드이므로, 가중치를 읽어 추론만 하는 프로그램에서도 <code>eval()</code>을 한 번 불러야 한다.</details></div>
+      <div class="q"><p>2. <code>self.blocks = [nn.Linear(32, 32) for _ in range(3)]</code>으로 층을 넣고 CPU에서 학습했다. 오류 없이 손실도 조금 내려간다. 무엇이 잘못됐고, MPS로 옮기면 어떻게 되나?</p>
+        <details><summary>답 보기</summary>리스트 안의 층은 등록되지 않아 <code>parameters()</code>에 없다. 옵티마이저가 모르므로 세 층은 초기값에 머물고, 등록된 나머지 층만 학습된다. <code>.to("mps")</code>도 이 층을 옮기지 않으므로 MPS에서는 장치가 다르다는 오류가 난다. <code>nn.ModuleList</code>로 감싼다. 파라미터 개수를 손으로 센 값과 비교하면 바로 드러난다.</details></div>
+      <div class="q"><p>3. <code>reuse_linreg.py</code>에서 정답을 <code>width</code>(모양 [N])로 돌려주면 모델 출력 [N, 1]과 모양이 다르다. <code>nn.MSELoss</code>는 어떻게 동작하고, 학습 결과는 어떻게 되나?</p>
+        <details><summary>답 보기</summary>Day 3의 브로드캐스팅 규칙으로 [N, 1]과 [N]이 [N, N]이 된다. 경고만 나오고 계산은 계속된다. 모든 예측을 모든 정답과 비교하므로, 손실을 가장 줄이는 답은 입력과 상관없이 정답의 평균을 내는 것이다. w는 0 근처로 가고 손실은 9가 아니라 정답의 분산 근처에서 멈춘다. 출력과 정답의 shape를 첫 배치에서 확인하는 습관이 필요하다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.pytorch.org/docs/main/notes/modules.html">PyTorch 노트: Modules</a></li>
+      <li><a href="https://docs.pytorch.org/docs/main/optim.html">PyTorch 문서: torch.optim</a></li>
+      <li><a href="https://arxiv.org/abs/1711.05101">Loshchilov·Hutter, Decoupled Weight Decay Regularization (AdamW)</a></li>
+    </ul>
+    <p class="license">라이선스: PyTorch와 numpy(BSD 계열), OpenCV(Apache-2.0)는 상용 사용이 가능하다. 오늘 데이터는 직접 만든 합성 데이터이고, 사전학습 모델은 쓰지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 12. Dataset·DataLoader·transforms: 오늘 만든 <code>Batches</code>를 PyTorch의 데이터 파이프라인으로 바꾸고 커스텀 데이터셋 클래스를 쓴다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const E=40,N=160,BATCH=16,H=16,DROP=0.3,NP=4*H+1,BI=4*H;
+const BETA1=0.9,BETA2=0.999,EPS=1e-8,WD=0.01,MU=0.9;
+
+/* ---- 난수와 데이터 ---- */
+const rng=seed=>()=>{
+  seed=(seed+0x6D2B79F5)|0;
+  let t=Math.imul(seed^(seed>>>15),1|seed);
+  t=(t+Math.imul(t^(t>>>7),61|t))^t;
+  return ((t^(t>>>14))>>>0)/4294967296;
+};
+const gauss=r=>Math.sqrt(-2*Math.log(1-r()))*Math.cos(2*Math.PI*r());
+function makeData(seed){
+  const r=rng(seed),out=[];
+  for(let i=0;i<N;i++){
+    const a=r()*2-1,b=r()*2-1;
+    out.push({a,b,y:a*a+b*b+0.12*gauss(r)<0.6?1:0});
+  }
+  return out;
+}
+const TRAIN=makeData(11),VAL=makeData(12),ALL=Array.from({length:N},(_,i)=>i);
+
+/* ---- 신경망: 2 -> 16(ReLU, 드롭아웃) -> 1 ----
+   P 배치: [0,H) a의 가중치, [H,2H) b의 가중치, [2H,3H) 편향, [3H,4H) 출력 가중치, 4H 출력 편향 */
+function pass(P,D,idx,drop,G){
+  const n=idx.length,h=new Float64Array(H),k=new Float64Array(H);
+  let loss=0,hit=0;
+  for(const i of idx){
+    const d=D[i];
+    let z=P[BI];
+    for(let j=0;j<H;j++){
+      const s=d.a*P[j]+d.b*P[H+j]+P[2*H+j];
+      k[j]=drop?(drop()<DROP?0:1/(1-DROP)):1;
+      h[j]=s>0?s*k[j]:0;
+      z+=h[j]*P[3*H+j];
+    }
+    loss+=Math.max(z,0)-z*d.y+Math.log1p(Math.exp(-Math.abs(z)));
+    if((z>0)===(d.y===1))hit++;
+    if(G){
+      const e=(1/(1+Math.exp(-z))-d.y)/n;
+      G[BI]+=e;
+      for(let j=0;j<H;j++){
+        G[3*H+j]+=e*h[j];
+        if(h[j]>0){
+          const q=e*P[3*H+j]*k[j];
+          G[j]+=q*d.a;G[H+j]+=q*d.b;G[2*H+j]+=q;
+        }
+      }
+    }
+  }
+  return {loss:loss/n,acc:hit/n};
+}
+function update(P,G,S,opt,lr){
+  S.t++;
+  for(let i=0;i<NP;i++){
+    const g=G[i];
+    if(opt==='sgd')P[i]-=lr*g;
+    else if(opt==='mom'){S.m[i]=MU*S.m[i]+g;P[i]-=lr*S.m[i]}
+    else{
+      P[i]*=1-lr*WD;
+      S.m[i]=BETA1*S.m[i]+(1-BETA1)*g;
+      S.v[i]=BETA2*S.v[i]+(1-BETA2)*g*g;
+      const mh=S.m[i]/(1-Math.pow(BETA1,S.t)),vh=S.v[i]/(1-Math.pow(BETA2,S.t));
+      P[i]-=lr*mh/(Math.sqrt(vh)+EPS);
+    }
+  }
+}
+/* 호출 하나(cut)를 뺀 루프로 E에폭 학습하고, 에폭마다 첫 배치의 상태를 적어 둔다 */
+function run(opt,lr,cut){
+  const rInit=rng(1),rOrd=rng(2),rDrop=rng(3),rEval=rng(4);
+  const P=new Float64Array(NP),S={t:0,m:new Float64Array(NP),v:new Float64Array(NP)};
+  const lim1=1/Math.sqrt(2),lim2=1/Math.sqrt(H);
+  for(let i=0;i<NP;i++)P[i]=(rInit()*2-1)*(i<3*H?lim1:lim2);
+  let G=null,mode='train';
+  const order=ALL.slice(),out=[];
+  const gb=()=>G?G[BI]:null;
+  for(let e=1;e<=E;e++){
+    const s={mode0:mode,g0:gb(),b0:P[BI]};
+    if(cut!=='tr')mode='train';
+    s.mode1=mode;
+    for(let i=N-1;i>0;i--){
+      const j=Math.floor(rOrd()*(i+1)),t=order[i];
+      order[i]=order[j];order[j]=t;
+    }
+    let sum=0;
+    for(let q=0;q<N;q+=BATCH){
+      const idx=order.slice(q,q+BATCH),first=q===0;
+      if(cut!=='zg')G=null;
+      if(first)s.g1=gb();
+      if(cut!=='bw'&&!G)G=new Float64Array(NP);
+      const r=pass(P,TRAIN,idx,mode==='train'?rDrop:null,cut!=='bw'?G:null);
+      if(first){s.lb=r.loss;s.g2=gb()}
+      if(cut!=='st'&&G)update(P,G,S,opt,lr);
+      if(first){s.b1=P[BI];s.m=S.m[BI];s.v=S.v[BI];s.t=S.t}
+      sum+=r.loss*idx.length;
+    }
+    s.tl=sum/N;s.g3=gb();s.b3=P[BI];
+    if(cut!=='ev')mode='eval';
+    s.mode2=mode;
+    const r=pass(P,VAL,ALL,mode==='train'?rEval:null,null);
+    s.vl=r.loss;s.va=r.acc;
+    out.push(s);
+  }
+  return out;
+}
+
+/* ---- 화면 상태 ---- */
+const cfg={opt:'sgd',lr:0.32,cut:''};
+const START={sgd:-0.5,mom:-1.25,adamw:-2};
+const ONAME={sgd:'SGD',mom:'SGD + 모멘텀',adamw:'AdamW'};
+const CALL={tr:'model.train()',zg:'opt.zero_grad()',bw:'loss.backward()',st:'opt.step()',ev:'model.eval()',ng:'with torch.no_grad():'};
+const SEQ=['tr','fr','zg','fw','bw','st','ev','ng','fe','fv'];
+let base=[],cur=[],ep=2,pos=0,sel='tr',timer=null;
+const f=n=>{
+  if(n===null)return 'None';
+  if(!Number.isFinite(n))return 'nan';
+  if(n===0)return '0';
+  const a=Math.abs(n);
+  return (a>=1e4||a<1e-3)?n.toExponential(2):String(parseFloat(n.toFixed(4)));
+};
+const q=n=>n!==null&&n<0?`(${f(n)})`:f(n);
+const pct=a=>(a*100).toFixed(1)+'%';
+
+/* ---- 그림 뼈대 ---- */
+const ROWS=[
+  {id:'h1',y:0,ind:0,t:'def train_one_epoch(model, loader, loss_fn, opt):',df:1},
+  {id:'tr',y:26,ind:1,t:'model.train()'},
+  {id:'fr',y:52,ind:1,t:'for x, y in loader:'},
+  {id:'zg',y:78,ind:2,t:'opt.zero_grad()'},
+  {id:'fw',y:104,ind:2,t:'loss = loss_fn(model(x), y)'},
+  {id:'bw',y:130,ind:2,t:'loss.backward()'},
+  {id:'st',y:156,ind:2,t:'opt.step()'},
+  {id:'h2',y:192,ind:0,t:'def evaluate(model, loader, loss_fn):',df:1},
+  {id:'ev',y:218,ind:1,t:'model.eval()'},
+  {id:'ng',y:244,ind:1,t:'with torch.no_grad():'},
+  {id:'fe',y:270,ind:2,t:'for x, y in loader:'},
+  {id:'fv',y:296,ind:3,t:'loss = loss_fn(model(x), y)'}
+];
+const TILES=[{id:'m',t:'모드'},{id:'g',t:'out.bias.grad'},{id:'b',t:'out.bias'},{id:'l',t:'손실'}];
+const X0=38,X1=432,Y0=560,Y1=424;
+const px=e=>X0+(e-1)/(E-1)*(X1-X0);
+const py=v=>Y0-(Number.isFinite(v)?Math.min(Math.max(v,0),1):1)*(Y0-Y1);
+const svg=$('dia');
+svg.innerHTML=
+  '<rect class="blk" x="0" y="0" width="440" height="182" rx="5"/><rect class="blk" x="0" y="192" width="440" height="130" rx="5"/>'+
+  ROWS.map(r=>`<g class="ln${r.df?' df':''}" data-s="${r.id}" tabindex="0" role="button" aria-label="${r.t} 설명 보기"><rect x="2" y="${r.y+1}" width="436" height="24" rx="3"/>`+
+    `<text class="cd" x="${12+r.ind*22}" y="${r.y+18}">${r.t}</text><text class="tag" id="tag_${r.id}" x="428" y="${r.y+18}" text-anchor="end"></text></g>`).join('')+
+  TILES.map((t,i)=>`<g class="tile" id="tile_${t.id}"><rect x="${2+i*110}" y="334" width="106" height="52" rx="4"/><text class="tl" id="tl_${t.id}" x="${11+i*110}" y="352">${t.t}</text><text class="tv" id="tv_${t.id}" x="${11+i*110}" y="375"></text></g>`).join('')+
+  `<g class="ch" data-s="ch" tabindex="0" role="button" aria-label="손실 곡선 해석 보기"><rect class="fr" x="${X0}" y="${Y1}" width="${X1-X0}" height="${Y0-Y1}"/>`+
+  `<line class="gr" x1="${X0}" x2="${X1}" y1="${(Y0+Y1)/2}" y2="${(Y0+Y1)/2}"/>`+
+  `<text class="ca" x="${X0}" y="414">학습 손실</text><text class="cb" x="${X0+62}" y="414">검증 손실</text><text class="sm" id="ghl" x="${X1}" y="414" text-anchor="end">흐린 선은 모두 있을 때</text>`+
+  `<text class="sm" x="${X0-6}" y="${Y1+8}" text-anchor="end">1</text><text class="sm" x="${X0-6}" y="${(Y0+Y1)/2+4}" text-anchor="end">0.5</text><text class="sm" x="${X0-6}" y="${Y0}" text-anchor="end">0</text>`+
+  [1,10,20,30,40].map(e=>`<text class="sm" x="${px(e)}" y="${Y0+17}" text-anchor="${e===40?'end':'middle'}">${e===40?'40에폭':e}</text>`).join('')+
+  `<path class="lt gh" id="gt" d=""/><path class="lv gh" id="gv" d=""/><path class="lt" id="ct" d=""/><path class="lv" id="cv" d=""/>`+
+  `<line class="cur" id="cl" y1="${Y1}" y2="${Y0}"/><circle class="dt" id="dt" r="5"/><circle class="dv" id="dv" r="5"/></g>`;
+const items=[...svg.querySelectorAll('[data-s]')];
+const line=(h,key)=>h.map((s,i)=>(i?'L':'M')+px(i+1).toFixed(1)+' '+py(s[key]).toFixed(1)).join('');
+
+/* ---- 지금 줄까지 실행한 상태 ---- */
+function stateAt(s,k){
+  return {
+    mode:k>=6?s.mode2:s.mode1,
+    g:k<2?s.g0:k<4?s.g1:k<6?s.g2:s.g3,
+    b:k<5?s.b0:k<6?s.b1:s.b3,
+    l:k<3?null:k<6?s.lb:k<9?s.tl:s.vl,
+    lt:k<3?'손실':k<6?'배치 손실':k<9?'학습 평균 손실':'검증 손실'
+  };
+}
+function message(s,id){
+  const no=cfg.cut===id;
+  switch(id){
+    case 'tr':return no?`이 줄을 뺐다. 모드는 ${s.mode0} 그대로다.`:`${s.mode0} 모드에서 train 모드로 놓는다. 드롭아웃이 켜진다.`;
+    case 'fr':return `학습 점 ${N}개를 섞어 ${BATCH}개씩 ${N/BATCH}번 꺼낸다. 여기서는 첫 배치를 따라간다.`;
+    case 'zg':return no?`이 줄을 뺐다. 앞에서 남은 기울기 ${f(s.g0)}이 그대로 있다.`:`직전 배치의 기울기 ${f(s.g0)}을 None으로 비운다.`;
+    case 'fw':return `순전파와 손실. 이 배치의 손실은 ${f(s.lb)}이다.`;
+    case 'bw':return no?'이 줄을 뺐다. .grad는 None이고, 이어지는 step()은 할 일이 없다.':`모든 파라미터의 .grad를 채운다. out.bias.grad = ${f(s.g2)}.`;
+    case 'st':return no?`이 줄을 뺐다. 기울기는 있지만 가중치는 ${f(s.b0)} 그대로다.`:s.g2===null?'.grad가 None인 파라미터는 건너뛴다. 아무것도 바뀌지 않고 오류도 없다.':`out.bias를 ${f(s.b0)}에서 ${f(s.b1)}로 옮긴다.`;
+    case 'ev':return (no?'이 줄을 뺐다. 드롭아웃이 켜진 채 평가한다. ':'나머지 배치까지 마치고 eval 모드로 바꾼다. ')+`학습 평균 손실은 ${f(s.tl)}이다.`;
+    case 'ng':return no?'이 줄을 뺐다. 쓰지 않을 계산 그래프가 배치마다 생긴다. 숫자는 같다.':'이 블록 안에서는 계산 그래프를 만들지 않는다.';
+    case 'fe':return `검증 점 ${N}개를 섞지 않고 꺼낸다. 순서가 결과에 영향을 주지 않는다.`;
+    default:return `검증 손실 ${f(s.vl)}, 정확도 ${pct(s.va)}. 가중치는 바뀌지 않았다.`;
+  }
+}
+
+/* ---- 설명 ---- */
+const dl=rows=>'<dl>'+rows.filter(Boolean).map(([a,b,c])=>`<dt>${a}</dt><dd${c?' class="hook"':''}>${b}</dd>`).join('')+'</dl>';
+const head=(h,m)=>`<h2>${h}</h2><div class="mod">${m}</div>`;
+function stepCalc(s){
+  if(cfg.cut==='st')return '호출하지 않았다.';
+  if(s.g2===null)return '<code>.grad</code>가 <code>None</code>이라 건너뛰었다.';
+  if(cfg.opt==='sgd')return `b − lr × grad = <code>${q(s.b0)} − ${cfg.lr} × ${q(s.g2)} = ${f(s.b1)}</code>`;
+  if(cfg.opt==='mom')return `v = <code>${f(s.m)}</code><br>b − lr × v = <code>${q(s.b0)} − ${cfg.lr} × ${q(s.m)} = ${f(s.b1)}</code>`;
+  const mh=s.m/(1-Math.pow(BETA1,s.t)),vh=s.v/(1-Math.pow(BETA2,s.t)),r=mh/(Math.sqrt(vh)+EPS);
+  return `m̂ = <code>${f(mh)}</code>, √v̂ = <code>${f(Math.sqrt(vh))}</code>, m̂/√v̂ = <code>${f(r)}</code><br>b × (1 − lr × ${WD}) − lr × ${q(r)} = <code>${f(s.b1)}</code>`;
+}
+const WHY={
+  '':'학습 손실은 드롭아웃을 켠 채, 에폭 도중의 가중치로 잰 평균이다. 검증 손실은 드롭아웃을 끄고 에폭이 끝난 가중치로 잰다. 그래서 학습 손실이 검증 손실보다 높게 나와도 이상한 일이 아니다.',
+  tr:'첫 에폭 뒤 evaluate()가 바꾼 eval 모드가 계속된다. 2에폭부터 드롭아웃 없이 학습한다. 곡선만 보고는 알아채기 어렵고, 드롭아웃으로 과적합을 막으려던 의도만 사라진다.',
+  zg:'배치마다 새 기울기가 지난 기울기 위에 쌓인다. 걸음의 방향이 지금 위치와 맞지 않게 된다.',
+  bw:'기울기가 없으니 가중치가 초기값에 머문다. 검증 손실은 가로로 곧은 선이고, 학습 손실은 드롭아웃 때문에만 흔들린다.',
+  st:'기울기는 매번 구하지만 쓰지 않는다. 결과는 backward()를 뺐을 때와 같고 계산 시간만 더 든다.',
+  ev:'가중치는 제대로 학습됐다. 학습 손실 곡선이 흐린 선과 완전히 겹친다. 재는 방법만 틀려서 검증 손실이 다르게 나온다. 이 값으로 최저 에폭을 고르면 엉뚱한 가중치를 고를 수 있다.',
+  ng:'두 곡선이 흐린 선과 완전히 겹친다. 틀린 숫자는 없다. 큰 모델에서 평가할 때 메모리 사용량으로 드러난다.'
+};
+function chartDetail(){
+  const a=cur[E-1],b=base[E-1],vs=cur.map(s=>Number.isFinite(s.vl)?s.vl:Infinity),mn=Math.min(...vs);
+  return head('손실 곡선',`${ONAME[cfg.opt]} · lr = ${cfg.lr}${cfg.cut?` · <code>${CALL[cfg.cut]}</code> 뺌`:''}`)+dl([
+    ['마지막 에폭',`학습 <code>${f(a.tl)}</code>, 검증 <code>${f(a.vl)}</code>, 검증 정확도 <code>${pct(a.va)}</code>`],
+    cfg.cut?['모든 줄이 있을 때',`학습 <code>${f(b.tl)}</code>, 검증 <code>${f(b.vl)}</code>, 검증 정확도 <code>${pct(b.va)}</code>`]:null,
+    Number.isFinite(mn)?['검증 손실 최저',`${vs.indexOf(mn)+1}에폭에서 <code>${f(mn)}</code>`]:null,
+    ['해석',WHY[cfg.cut],1],
+    ['해 볼 것',cfg.cut?'옵티마이저를 바꿔 같은 실수의 결과가 어떻게 달라지는지 비교한다.':'같은 학습률을 세 옵티마이저에 차례로 주고 곡선을 비교한다. lr의 뜻이 옵티마이저마다 다르다는 것이 보인다.']
+  ]);
+}
+function detail(){
+  const s=cur[ep-1];
+  const D={
+    h1:()=>head('학습 함수','한 에폭을 돌고 평균 손실을 돌려준다')+dl([
+      ['인자의 뜻','작업마다 바뀌는 것만 밖에서 받는다. 층 수, 클래스 수, 파일 경로는 이 함수가 몰라도 된다.'],
+      ['C++로 보면','데이터 반복자와 정책 객체를 받는 함수 템플릿이다. 필요한 연산만 있으면 어떤 타입이든 받는다.'],
+      ['실제 코드에 더 있는 것','배치를 장치로 옮기는 줄과 손실을 배치 크기만큼 곱해 더하는 줄이 있다. 실습 3의 <code>engine.py</code>에서 본다.']]),
+    h2:()=>head('평가 함수','가중치를 바꾸지 않고 재기만 한다')+dl([
+      ['없는 것','<code>opt</code>를 받지 않는다. 인자에 없으니 실수로도 갱신할 수 없다. C++의 <code>const</code> 참조와 같은 보호다.'],
+      ['쓰는 곳','에폭마다 검증 데이터로, 모든 선택이 끝난 뒤 테스트 데이터로 한 번 부른다.'],
+      ['알아 둘 점','끝난 뒤 모델은 eval 모드로 남는다. 학습 함수의 첫 줄이 <code>train()</code>인 이유다.',1]]),
+    tr:()=>head('model.train()','모듈의 <code>training</code> 플래그를 켠다')+dl([
+      ['지금',`부르기 전 <code>${s.mode0}</code>, 지금 <code>${s.mode1}</code>`],
+      ['하는 일','드롭아웃과 배치 정규화를 학습용 동작으로 바꾼다. 이름과 달리 학습을 실행하지는 않는다.'],
+      ['빼면','모듈은 train 모드로 만들어지므로 첫 에폭은 정상이다. 두 번째 에폭부터 eval 모드로 학습한다.',1],
+      ['C++로 보면','전역에 가까운 모드 플래그다. 앞에서 누가 바꿔 놓았을지 모르니 함수 첫머리에서 명시한다.']]),
+    fr:()=>head('for x, y in loader','배치 반복')+dl([
+      ['지금',`배치 크기 ${BATCH}, 에폭당 갱신 ${N/BATCH}번. 40에폭이면 ${E*N/BATCH}번이다.`],
+      ['섞는 이유','같은 순서로 넣으면 배치 구성이 매번 같아진다. 라벨이 정렬돼 있으면 한 종류만 든 배치가 이어진다.'],
+      ['알아 둘 점','함수는 <code>(x, y)</code> 쌍이 나온다는 것만 안다. 오늘의 <code>Batches</code>를 내일 <code>DataLoader</code>로 바꿔도 된다.']]),
+    zg:()=>head('opt.zero_grad()','<code>p.grad = None</code>')+dl([
+      ['지금',`부르기 전 <code>${f(s.g0)}</code>, 지금 <code>${f(s.g1)}</code>`],
+      ['하는 일','맡은 파라미터 전부의 기울기를 비운다. 기본값은 0으로 채우기가 아니라 None으로 바꾸기다.'],
+      ['빼면','Day 10에서 본 누적이 일어난다. 40에폭 곡선에서 결과를 확인한다.',1],
+      ['둘 곳','<code>backward()</code> 앞이면 된다. <code>backward()</code>와 <code>step()</code> 사이에 두면 방금 구한 기울기를 지운다.']]),
+    fw:()=>head('loss = loss_fn(model(x), y)','순전파와 손실')+dl([
+      ['지금',`이 배치의 평균 손실 <code>${f(s.lb)}</code>, 모드 <code>${s.mode1}</code>`],
+      ['하는 일','계산 그래프를 새로 만들면서 숫자 하나로 줄인다. 모델 65개 파라미터가 모두 이 그래프의 잎이다.'],
+      ['알아 둘 점','출력과 정답의 shape가 다르면 브로드캐스팅으로 넘어갈 수 있다. 확인 문제 3에서 다룬다.']]),
+    bw:()=>head('loss.backward()','autograd · Day 10')+dl([
+      ['지금',`<code>out.bias.grad = ${f(s.g2)}</code>`],
+      s.g1!==null&&s.g2!==null?['누적',`남아 있던 <code>${f(s.g1)}</code>에 이번 기울기 <code>${f(s.g2-s.g1)}</code>을 더했다.`]:null,
+      ['하는 일','모든 파라미터의 <code>.grad</code>를 채운다. 가중치는 건드리지 않는다.'],
+      ['빼면','<code>.grad</code>가 계속 None이다. <code>step()</code>이 조용히 건너뛰므로 오류가 없다.',1]]),
+    st:()=>head('opt.step()',`<code>${ONAME[cfg.opt]}</code> · lr = ${cfg.lr}`)+dl([
+      ['지금',stepCalc(s)],
+      ['하는 일','<code>.grad</code>를 읽어 가중치를 제자리에서 고친다. Day 10의 <code>with torch.no_grad(): w -= …</code>가 이 안에 있다.'],
+      ['빼면','기울기만 구하고 버린다. 손실이 처음 값에서 내려가지 않는다.',1],
+      ['알아 둘 점','옵티마이저는 만들 때 받은 파라미터만 안다. 나중에 모델에 붙인 층은 갱신하지 않는다.']]),
+    ev:()=>head('model.eval()','<code>model.train(False)</code>와 같다')+dl([
+      ['지금',`<code>${s.mode2}</code>`],
+      ['하는 일','드롭아웃을 끈다. 배치 정규화는 배치 통계 대신 저장해 둔 평균을 쓴다.'],
+      ['빼면','뉴런 30%를 무작위로 끈 채 점수를 잰다. 학습은 정상인데 측정이 흔들린다.',1],
+      ['알아 둘 점','기울기 기록은 끄지 않는다. 그 일은 다음 줄이 한다.']]),
+    ng:()=>head('with torch.no_grad():','기록 끄기 · RAII 가드처럼 동작')+dl([
+      ['지금',cfg.cut==='ng'?'배치마다 그래프가 생겼다가 다음 배치에서 버려진다.':'그래프를 만들지 않는다. 결과의 <code>requires_grad</code>는 False다.'],
+      ['빼면','숫자는 같고 메모리만 더 쓴다. 손실 텐서를 <code>.item()</code> 없이 모으면 그래프까지 계속 쌓인다.',1],
+      ['알아 둘 점','<code>torch.inference_mode()</code>로 바꿔도 된다. 차이는 Day 10의 표에 있다.']]),
+    fe:()=>head('for x, y in loader','검증 배치 반복')+dl([
+      ['학습 쪽과 다른 점','섞지 않는다. 기울기를 저장하지 않으므로 배치를 학습 때보다 크게 잡아도 된다.'],
+      ['알아 둘 점','마지막 배치가 작을 수 있으므로 배치 평균을 다시 평균하지 않고 장수로 무게를 준다.']]),
+    fv:()=>head('loss = loss_fn(model(x), y)','측정')+dl([
+      ['지금',`검증 손실 <code>${f(s.vl)}</code>, 정확도 <code>${pct(s.va)}</code>, 모드 <code>${s.mode2}</code>`],
+      ['모든 줄이 있을 때',`<code>${f(base[ep-1].vl)}</code>`],
+      ['하는 일','학습 쪽과 같은 식이지만 뒤에 <code>backward()</code>와 <code>step()</code>이 없다. 결과는 최저 에폭을 고르는 데 쓴다.']]),
+    ch:chartDetail
+  };
+  $('det').innerHTML=D[sel]();
+}
+
+/* ---- 그리기 ---- */
+const playBtn=$('play');
+const HOT={tr:['m'],zg:['g'],fw:['l'],bw:['g'],st:['b'],ev:['m'],fv:['l']};
+function draw(){
+  const s=cur[ep-1],id=SEQ[pos],v=stateAt(s,pos),live=timer?'off':'polite';
+  $('now').setAttribute('aria-live',live);$('det').setAttribute('aria-live',live);
+  items.forEach(el=>{
+    const k=el.dataset.s;
+    el.classList.toggle('on',k===id);
+    el.classList.toggle('sel',k===sel);
+    el.classList.toggle('cut',cfg.cut!==''&&k===cfg.cut);
+  });
+  ROWS.forEach(r=>{$('tag_'+r.id).textContent=cfg.cut!==''&&r.id===cfg.cut?'뺌':''});
+  $('tv_m').textContent=v.mode;
+  $('tv_g').textContent=f(v.g);
+  $('tv_b').textContent=f(v.b);
+  $('tl_l').textContent=v.lt;
+  $('tv_l').textContent=v.l===null?'아직 없음':f(v.l);
+  const hot=cfg.cut===id?[]:(HOT[id]||[]);
+  TILES.forEach(t=>$('tile_'+t.id).classList.toggle('hot',hot.includes(t.id)));
+  const x=px(ep);
+  $('cl').setAttribute('x1',x);$('cl').setAttribute('x2',x);
+  $('dt').setAttribute('cx',x);$('dt').setAttribute('cy',py(s.tl));
+  $('dv').setAttribute('cx',x);$('dv').setAttribute('cy',py(s.vl));
+  $('ep').value=String(ep);
+  $('epo').textContent=ep+' / '+E;
+  $('now').innerHTML=`<span>${ep}에폭 · ${pos+1}/${SEQ.length}</span>${message(s,id)}`;
+  $('prev').disabled=ep===1&&pos===0;
+  $('next').disabled=ep===E&&pos===SEQ.length-1;
+  detail();
+}
+function retrain(){
+  cfg.lr=Number(Math.pow(10,Number($('lr').value)).toPrecision(2));
+  $('lro').textContent=String(cfg.lr);
+  base=run(cfg.opt,cfg.lr,'');
+  cur=cfg.cut?run(cfg.opt,cfg.lr,cfg.cut):base;
+  $('gt').setAttribute('d',cfg.cut?line(base,'tl'):'');
+  $('gv').setAttribute('d',cfg.cut?line(base,'vl'):'');
+  $('ct').setAttribute('d',line(cur,'tl'));
+  $('cv').setAttribute('d',line(cur,'vl'));
+  $('ghl').style.display=cfg.cut?'':'none';
+  draw();
+}
+function move(d){
+  const last=SEQ.length-1;
+  if(d>0){
+    if(pos<last)pos++;
+    else if(ep<E){ep++;pos=0}
+    else return false;
+  }else{
+    if(pos>0)pos--;
+    else if(ep>1){ep--;pos=last}
+    else return false;
+  }
+  sel=SEQ[pos];
+  return true;
+}
+function stop(){clearInterval(timer);timer=null;playBtn.textContent='재생'}
+function play(){
+  if(timer){stop();draw();return}
+  if(!move(1))return;
+  playBtn.textContent='멈춤';
+  timer=setInterval(()=>{
+    if(pos===SEQ.length-1||!move(1)){stop();draw();return}
+    draw();
+  },matchMedia('(prefers-reduced-motion: reduce)').matches?2200:1500);
+  draw();
+}
+playBtn.addEventListener('click',play);
+$('next').addEventListener('click',()=>{stop();move(1);draw()});
+$('prev').addEventListener('click',()=>{stop();move(-1);draw()});
+const press=(box,b)=>document.querySelectorAll('#'+box+' button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+$('cuts').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  stop();press('cuts',b);
+  cfg.cut=b.dataset.k;
+  if(cfg.cut)pos=SEQ.indexOf(cfg.cut);
+  sel='ch';
+  retrain();
+});
+$('opts').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  stop();press('opts',b);
+  cfg.opt=b.dataset.o;
+  $('lr').value=String(START[cfg.opt]);
+  sel='ch';
+  retrain();
+});
+$('lr').addEventListener('input',()=>{stop();sel='ch';retrain()});
+$('ep').addEventListener('input',e=>{stop();ep=Number(e.target.value);draw()});
+function pick(id){
+  stop();sel=id;
+  const k=SEQ.indexOf(id);
+  if(k>=0)pos=k;
+  draw();
+}
+items.forEach(el=>{
+  el.addEventListener('click',()=>pick(el.dataset.s));
+  el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(el.dataset.s)}});
+});
+$('lr').value=String(START[cfg.opt]);
+retrain();
+}
+</script>
+</body>
+</html>
