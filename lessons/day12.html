@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 12. Dataset·DataLoader·transforms · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 번호가 배치가 되는 그림, 워커 시간표 */
+#dia,#tl{max-width:620px}
+#dia text,#tl text{fill:var(--ink)}
+.blk{fill:var(--u)}
+.hd,.fi{cursor:pointer}
+.hd rect{fill:transparent;stroke:transparent;stroke-width:2}
+.hd text{font-size:13px;font-weight:600}
+.hd.sel rect{stroke:var(--ac2)}
+.hd.on rect{fill:var(--ac);stroke:var(--ac)}
+#dia .hd.on text{fill:#fff}
+.fr{fill:none;stroke:var(--line);stroke-width:1.5}
+.fi .hit{fill:transparent}
+.fi.use .fr,.fr.use{stroke:var(--ac);stroke-width:2.5}
+.fi.tr .fr,.fr.tr{stroke:var(--ac2);stroke-width:3.5}
+.fr.wait{stroke-dasharray:4 4}
+.fi text{font-size:12px;font-weight:600}
+#dia image{image-rendering:pixelated}
+.ce rect{fill:var(--ul);stroke:var(--line);stroke-width:1.5}
+.ce text{font-size:13px;font-weight:600}
+.ce.on rect{fill:var(--ac);stroke:var(--ac)}
+#dia .ce.on text{fill:#fff}
+.ce.done{opacity:.45}
+.ce.drop rect{fill:transparent;stroke:var(--ink);stroke-dasharray:4 3}
+.ce.drop text{text-decoration:line-through}
+.ce.tr rect{stroke:var(--ac2);stroke-width:3.5}
+.sep{stroke:var(--ink);stroke-width:2}
+#dia .sm,#tl .sm{font-size:11px;fill:var(--mut)}
+#dia .cd{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:12px}
+#dia .er{fill:var(--ac);font-weight:600}
+#dyn{pointer-events:none}
+.bl{fill:var(--ac2);stroke:var(--bg);stroke-width:1}
+.bt{fill:var(--ac);stroke:var(--bg);stroke-width:1}
+#tl .bn{font-size:11px;font-weight:600;fill:#fff}
+#tl .ln{font-size:12px;font-weight:600}
+.ax{stroke:var(--line);stroke-width:1.5}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;color:var(--mut);margin:0 0 8px}
+.key i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 12 / 70 · 2주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 12 · Dataset·DataLoader·transforms</p>
+  <h1>DataLoader가 섞고 나누는 것은 이미지가 아니라 번호다</h1>
+  <p class="lead"><b>재생</b>을 누르면 파일 14개가 번호로 섞이고, 묶이고, 열리고, 변환되어 배치 텐서 하나로 쌓이는 과정이 단계별로 보인다. <b>파일 하나를 누르면</b> 그 번호를 파란 테두리로 따라가며 에폭마다 어느 배치에 어떤 모양으로 들어가는지 알려 준다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>폴더의 이미지를 읽는 <code>Dataset</code> 클래스를 직접 쓴다</li>
+      <li><code>transforms.v2</code>로 학습용 변환과 평가용 변환을 나눈다</li>
+      <li><code>DataLoader</code>를 Day 11의 <code>engine.py</code>에 연결하고 워커 수의 효과를 잰다</li></ul></li>
+    <li><span class="lab">예상 시간</span>90분</li>
+    <li><span class="lab">준비물</span>Day 1의 <code>.venv</code>, Day 8의 <code>shapes.py</code>, Day 11의 <code>engine.py</code>·<code>model.py</code>. 다운로드 없음. 직접 만드는 PNG가 디스크를 약 11MB 쓴다</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="tog" role="group" aria-label="DataLoader와 변환 설정">
+      <button data-k="sh" aria-pressed="true">shuffle</button>
+      <button data-k="dl" aria-pressed="false">drop_last</button>
+      <button data-k="au" aria-pressed="true">무작위 증강</button>
+      <button data-k="sz" aria-pressed="false">파일 크기 제각각</button>
+      <button data-k="rs" aria-pressed="false">Resize 추가</button>
+    </div>
+    <label class="slider"><span>batch_size <output id="bo"></output></span>
+      <input type="range" id="bs" min="1" max="8" step="1" value="4" aria-label="배치 크기"></label>
+    <label class="slider"><span>에폭 <output id="eo"></output></span>
+      <input type="range" id="ep" min="1" max="5" step="1" value="1" aria-label="에폭"></label>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전 단계</button>
+      <button id="next">다음 단계</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 440 504" role="group" aria-label="위에서 아래로 파일 14개, 샘플러가 정한 번호 순서, 연 파일, 변환한 텐서, 하나로 쌓은 배치, 학습 루프를 나타낸 그림"></svg>
+      <figcaption>이미지는 Day 8과 같은 방식으로 브라우저가 만든 예시이고, 알아보기 쉽게 잡음을 줄였다. 섞는 순서와 이동량도 이 페이지의 난수로 뽑은 예시다. 변환 아래의 숫자는 가로, 세로 이동 칸 수, 화살표는 반전이다. 점선 칸은 <code>drop_last</code>로 버린 번호다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>Dataset은 길이와 첨자, 두 함수면 된다</h2>
+    <p class="sub">C++로 보면 <code>size()</code>와 <code>operator[]</code>만 있는 읽기 전용 컨테이너다. 배치도, 섞기도, 장치도 모른다. 그런 일은 모두 <code>DataLoader</code>가 맡는다.</p>
+    <div class="bufs">
+      <div><div class="big">__init__</div><p style="color:var(--kmut)">파일 경로와 라벨의 목록만 만든다. 이미지는 아직 열지 않는다. 수십만 장이어도 목록은 수십 MB 수준이다.</p></div>
+      <div><div class="big">__len__</div><p style="color:var(--kmut)">표본 수를 돌려준다. 샘플러는 이 값만 보고 0부터 N − 1까지의 번호를 섞는다.</p></div>
+      <div><div class="big">__getitem__(i)</div><p style="color:var(--kmut)">번호 하나를 받아 파일 하나를 열고, 변환하고, <code>(x, y)</code> 텐서 한 쌍을 돌려준다. 배치 차원은 없다.</p></div>
+    </div>
+    <h3>DataLoader는 부품 세 개를 이어 붙인 반복자다</h3>
+    <div class="steps">
+      <div class="st"><div class="who">1 sampler</div><div class="what">번호 순서</div><div><code>shuffle=True</code>면 에폭마다 새 순열을 만든다. 클래스 불균형을 다루는 샘플러로 바꿔 끼울 수도 있다</div></div>
+      <div class="st"><div class="who">2 batch_sampler</div><div class="what">번호 묶음</div><div>번호를 <code>batch_size</code>개씩 자른다. <code>drop_last=True</code>면 모자란 마지막 묶음을 버린다</div></div>
+      <div class="st"><div class="who">3 collate_fn</div><div class="what">텐서 하나</div><div>표본 B개를 연속된 버퍼 하나로 복사한다. <code>[1, 16, 16]</code> 넷이 <code>[4, 1, 16, 16]</code>이 된다</div></div>
+    </div>
+    <p>Day 11의 <code>Batches</code>는 텐서 전체가 메모리에 있어서 <code>x[idx]</code> 한 번으로 끝났다. 파일은 그렇게 읽을 수 없으므로 표본을 하나씩 꺼내 다시 붙이는 <code>collate</code> 단계가 생긴다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>변환은 순서가 있는 함수 합성이고, 무작위는 학습 쪽에만 넣는다</h2>
+    <p class="sub"><code>torchvision.transforms.v2</code>를 쓴다. 공식 문서도 예전 <code>torchvision.transforms</code> 대신 v2를 권한다. 옛 예제에 자주 나오는 <code>ToTensor()</code>는 사용 중단 예정이고, <code>ToImage()</code>와 <code>ToDtype(torch.float32, scale=True)</code>가 그 일을 나눠 맡는다.</p>
+    <table>
+      <thead><tr><th>변환</th><th>하는 일</th><th>확인할 것</th></tr></thead>
+      <tbody>
+        <tr><td><code>ToImage()</code></td><td>numpy HWC 배열이나 PIL 이미지를 CHW 텐서로 바꾼다</td><td>값은 그대로다. 0~255가 유지된다</td></tr>
+        <tr><td><code>Resize((h, w))</code></td><td>크기를 맞춘다</td><td>숫자 하나만 주면 짧은 변만 맞춘다. 배치로 쌓으려면 두 변을 모두 정한다</td></tr>
+        <tr><td><code>RandomHorizontalFlip(p)</code></td><td>확률 p로 좌우를 뒤집는다</td><td>글자나 화살표처럼 방향이 뜻을 가지면 쓰지 않는다</td></tr>
+        <tr><td><code>RandomAffine(0, translate=(a, b))</code></td><td>가로 a배, 세로 b배 안에서 옮긴다</td><td>빈 곳은 <code>fill</code> 값(기본 0)으로 채운다</td></tr>
+        <tr><td><code>ToDtype(torch.float32, scale=True)</code></td><td>uint8 0~255를 float32 0~1로 바꾼다</td><td><code>scale</code>의 기본값은 False다. 빠뜨리면 0~255 실수가 된다</td></tr>
+        <tr><td><code>Normalize(mean, std)</code></td><td>채널마다 평균을 빼고 표준편차로 나눈다</td><td>실수 텐서에만 쓴다. 두 번 하지 않는다</td></tr>
+      </tbody>
+    </table>
+    <p>기하 변환은 uint8일 때 하고 실수 변환은 끝에 둔다. uint8은 float32의 4분의 1 크기라 옮길 바이트가 적다. 정규화는 Day 11에서 모델의 버퍼로 넣었으므로 오늘은 변환에 넣지 않는다. 두 곳에 다 넣으면 오류 없이 두 번 정규화된다.</p>
+    <div class="cmp">
+      <div><h3>학습용 변환</h3>
+        <p><b>목적:</b> 같은 파일을 에폭마다 조금씩 다르게 보여 준다</p>
+        <p style="color:var(--mut)">디스크의 파일은 늘지 않는다. <code>__getitem__</code>이 불릴 때마다 난수를 새로 뽑을 뿐이다. 라벨의 뜻이 바뀌지 않는 변환만 고른다. 자세한 효과는 Day 17에서 다룬다.</p></div>
+      <div><h3>검증·테스트용 변환</h3>
+        <p><b>목적:</b> 언제 재도 같은 숫자가 나오게 한다</p>
+        <p style="color:var(--mut)">크기 맞추기와 형 변환만 한다. 무작위가 섞이면 에폭 사이의 점수 차이가 모델 때문인지 난수 때문인지 알 수 없다. 배포할 때의 전처리도 이쪽과 같아야 한다.</p></div>
+    </div>
+    <p class="note">객체 탐지에서는 이미지를 뒤집으면 박스 좌표도 같이 뒤집어야 한다. v2는 박스를 <code>tv_tensors.BoundingBoxes</code>로 감싸 이미지와 함께 넣으면 둘을 같이 바꾼다. Day 29에서 데이터셋을 만들 때 다시 본다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>워커는 학습이 데이터를 기다릴 때만 도움이 된다</h2>
+    <p class="sub"><code>num_workers=0</code>이면 메인 프로세스가 파일을 열고, 다 열면 학습한다. 1 이상이면 별도 프로세스가 다음 배치를 미리 만든다. Day 62에서 만들 캡처·추론 분리와 같은 생산자-소비자 구조다.</p>
+    <label class="slider"><span>num_workers <output id="wo"></output></span>
+      <input type="range" id="w" min="0" max="4" step="1" value="0" aria-label="워커 수"></label>
+    <label class="slider"><span>배치 하나를 준비하는 시간 <output id="co"></output></span>
+      <input type="range" id="c" min="10" max="160" step="10" value="80" aria-label="배치 준비 시간"></label>
+    <label class="slider"><span>배치 하나를 학습하는 시간 <output id="go"></output></span>
+      <input type="range" id="g" min="10" max="160" step="10" value="40" aria-label="배치 학습 시간"></label>
+    <p class="now" id="tnow" aria-live="polite"></p>
+    <p class="key"><span><i style="background:var(--ac2)"></i>데이터 준비</span><span><i style="background:var(--ac)"></i>학습</span><span>막대 속 숫자는 배치 번호</span></p>
+    <figure>
+      <svg id="tl" viewBox="0 0 440 172" role="img" aria-label="배치 8개의 준비와 학습이 시간에 따라 겹치는 모습"></svg>
+      <figcaption>배치 8개를 규칙대로 계산한 시간표다. 워커마다 2개까지 미리 만드는 기본 동작(<code>prefetch_factor=2</code>)을 반영했고, 프로세스를 띄우는 시간과 전달 비용은 뺐다. 가로축은 워커가 없을 때의 전체 시간에 맞췄다.</figcaption>
+    </figure>
+    <p>안정된 뒤 배치 하나에 걸리는 시간은 <b>학습 시간</b>과 <b>준비 시간 ÷ 워커 수</b> 중 큰 쪽이다. 학습 쪽이 이미 크면 워커를 늘려도 빨라지지 않고 메모리만 더 쓴다.</p>
+    <h3>macOS에서는 워커가 스크립트를 처음부터 다시 읽는다</h3>
+    <p>워커는 스레드가 아니라 프로세스다. Python 스레드는 GIL 때문에 파이썬 코드를 동시에 실행하지 못하기 때문이다. macOS의 기본 방식은 fork가 아니라 spawn이다. 새 인터프리터를 띄워 모듈을 다시 import하고, <code>Dataset</code> 객체는 pickle로 직렬화해 보낸다. 여기서 세 가지가 따라온다.</p>
+    <ul>
+      <li>실행 코드는 <code>if __name__ == "__main__":</code> 안에 둔다. 없으면 워커가 다시 워커를 띄우려다 오류로 멈춘다.</li>
+      <li><code>Dataset</code>에 람다, 열린 파일, DB 연결처럼 직렬화할 수 없는 멤버를 두지 않는다. 열린 핸들이 필요하면 워커 안에서 처음 쓸 때 연다.</li>
+      <li>기본 설정은 에폭이 끝날 때 워커를 닫고 다음 에폭에 다시 띄운다. <code>persistent_workers=True</code>면 살려 둔다.</li>
+    </ul>
+    <table>
+      <thead><tr><th>인자</th><th>기본값</th><th>이 과정에서 쓰는 값</th></tr></thead>
+      <tbody>
+        <tr><td><code>shuffle</code></td><td>섞지 않음</td><td>학습은 True, 검증·테스트는 False</td></tr>
+        <tr><td><code>drop_last</code></td><td>False</td><td>평가에서는 항상 False. 표본을 빠뜨리면 점수가 달라진다</td></tr>
+        <tr><td><code>num_workers</code></td><td>0</td><td>0에서 시작한다. 기다림이 재어지면 2, 4로 올려 본다</td></tr>
+        <tr><td><code>persistent_workers</code></td><td>False</td><td>워커를 쓰면 True</td></tr>
+        <tr><td><code>pin_memory</code></td><td>False</td><td>그대로 둔다. CPU에서 CUDA GPU로 복사하는 속도를 높이는 옵션이다</td></tr>
+        <tr><td><code>generator</code></td><td>없음</td><td>섞는 순서를 재현하려면 시드를 준 <code>torch.Generator</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>Day 8 이미지를 파일로 저장하기</h3>
+        <p>지금까지는 배열이 처음부터 메모리에 있었다. 실제 데이터셋처럼 <code>분할/클래스/번호.png</code> 구조의 폴더로 바꾼다.</p>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day12
+cp labs/day08/shapes.py labs/day11/engine.py labs/day11/model.py labs/day12/</code></pre></div>
+        <div class="code"><span class="file">labs/day12/make_files.py</span><pre><code>"""Day 12: Day 8의 합성 이미지를 data/shapes/분할/클래스/번호.png로 저장한다."""
+from pathlib import Path
+
+import cv2
+
+from shapes import make_dataset, split_indices
+
+ROOT = Path("data/shapes")
+CLASSES = ("rect", "circle")                    # 순서가 곧 라벨 번호다 (Day 8과 같다)
+
+
+def main() -&gt; None:
+    images, labels = make_dataset(2800, seed=0)
+    train, val, test = split_indices(2800, 300, 500, seed=1)
+    for split, idx in (("train", train), ("val", val), ("test", test)):
+        for name in CLASSES:
+            (ROOT / split / name).mkdir(parents=True, exist_ok=True)
+        for rank, i in enumerate(idx):          # 파일 번호는 분할 안에서의 순서다
+            path = ROOT / split / CLASSES[labels[i]] / f"{rank:04d}.png"
+            if not cv2.imwrite(str(path), images[i]):
+                raise OSError(f"저장 실패: {path}")
+        n_circle = int(labels[idx].sum())
+        print(f"{split:&lt;6}{len(idx):&gt;5}장  rect {len(idx) - n_circle}, circle {n_circle}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day12/make_files.py
+du -sh data/shapes</code></pre></div>
+        <div class="out">예상 출력(x 자리의 숫자는 직접 확인한다)<pre><code>train  2000장  rect xxxx, circle xxxx
+val     300장  rect xxx, circle xxx
+test    500장  rect xxx, circle xxx
+ 11M	data/shapes</code></pre></div>
+        <p>픽셀은 256바이트뿐인데 파일 하나가 디스크에서 4KB 블록을 차지하므로 2,800개에 약 11MB다. PNG는 무손실이라 읽으면 원래 배열이 그대로 나온다. <code>data/</code>는 <code>.gitignore</code>에 있어 커밋되지 않는다.</p></li>
+
+      <li><h3>Dataset 클래스를 쓰고 한 단계씩 들여다보기</h3>
+        <p><code>ShapeFolder</code>가 오늘의 결과물이다. 폴더 구조와 변환만 바꾸면 Day 21의 직접 찍은 사진에도 쓸 수 있다.</p>
+        <div class="code"><span class="file">labs/day12/dataset.py</span><pre><code>"""Day 12: 폴더의 PNG를 읽는 Dataset과 학습/평가용 변환."""
+from collections.abc import Callable
+from pathlib import Path
+
+import cv2
+import torch
+from torch.utils.data import Dataset
+from torchvision.transforms import v2
+
+ROOT = Path("data/shapes")
+CLASSES = ("rect", "circle")
+Transform = Callable[[torch.Tensor], torch.Tensor]
+
+
+def make_transform(augment: bool) -&gt; Transform:
+    steps: list[Transform] = []
+    if augment:                                 # 도형의 종류가 바뀌지 않는 변환만
+        steps += [
+            v2.RandomHorizontalFlip(0.5),
+            v2.RandomVerticalFlip(0.5),
+            v2.RandomAffine(degrees=0, translate=(0.125, 0.125)),   # 최대 2픽셀
+        ]
+    steps.append(v2.ToDtype(torch.float32, scale=True))     # 0~255 -&gt; 0~1
+    return v2.Compose(steps)
+
+
+class ShapeFolder(Dataset[tuple[torch.Tensor, torch.Tensor]]):
+    def __init__(self, root: Path, split: str, transform: Transform | None = None,
+                 limit: int | None = None) -&gt; None:
+        items = [(path, label)
+                 for label, name in enumerate(CLASSES)
+                 for path in (root / split / name).glob("*.png")]
+        if not items:
+            raise FileNotFoundError(f"{root / split}에 PNG가 없다. make_files.py를 먼저 실행할 것")
+        items.sort(key=lambda it: it[0].name)   # glob의 순서는 정해져 있지 않다
+        self.items = items[:limit]              # 경로와 라벨만 갖는다
+        self.transform = transform
+
+    def __len__(self) -&gt; int:
+        return len(self.items)
+
+    def __getitem__(self, i: int) -&gt; tuple[torch.Tensor, torch.Tensor]:
+        path, label = self.items[i]
+        img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if img is None:                         # imread는 실패해도 예외를 내지 않는다
+            raise OSError(f"읽기 실패: {path}")
+        x = torch.from_numpy(img)[None]         # (H, W) -&gt; (1, H, W), uint8
+        if self.transform is not None:
+            x = self.transform(x)
+        return x, torch.tensor(label, dtype=torch.float32)</code></pre></div>
+        <div class="code"><span class="file">labs/day12/tour.py</span><pre><code>"""Day 12: 표본 하나, 번호 묶음, 배치가 만들어지는 과정을 출력한다."""
+from pathlib import Path
+
+import cv2
+import torch
+from torch.utils.data import DataLoader, default_collate
+
+from dataset import ROOT, ShapeFolder, make_transform
+
+SHEET = Path("runs/day12/augment.png")
+
+
+def save_sheet(plain: ShapeFolder, aug: ShapeFolder, n: int = 10) -&gt; None:
+    """첫 줄은 원본, 아래 네 줄은 같은 번호를 네 번 다시 꺼낸 것."""
+    rows = [torch.cat([ds[i][0][0] for i in range(n)], dim=1)
+            for ds in (plain, aug, aug, aug, aug)]
+    sheet = (torch.cat(rows, dim=0) * 255).round().byte().numpy()
+    sheet = cv2.resize(sheet, None, fx=5, fy=5, interpolation=cv2.INTER_NEAREST)
+    SHEET.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(SHEET), sheet)
+    print("saved", SHEET, sheet.shape)
+
+
+def main() -&gt; None:
+    torch.manual_seed(0)
+    plain = ShapeFolder(ROOT, "train", make_transform(False), limit=200)
+    aug = ShapeFolder(ROOT, "train", make_transform(True), limit=200)
+
+    print("[표본]")
+    x, y = plain[0]
+    print("  len", len(plain), "/", plain.items[0][0])
+    print("  x", tuple(x.shape), x.dtype, f"{x.min():.2f}~{x.max():.2f}",
+          "/ y", tuple(y.shape), y.dtype)
+
+    print("[같은 번호를 8번 꺼내기]")
+    for name, ds in (("증강 없음", plain), ("증강 있음", aug)):
+        kinds = {ds[0][0].numpy().tobytes() for _ in range(8)}
+        print(f"  {name}: 서로 다른 이미지 {len(kinds)}가지")
+
+    print("[번호 묶음]")
+    loader = DataLoader(plain, batch_size=32, shuffle=True,
+                        generator=torch.Generator().manual_seed(0))
+    for epoch in (1, 2):
+        groups = list(loader.batch_sampler)     # 파일은 하나도 열지 않는다
+        print(f"  {epoch}에폭 첫 묶음 {groups[0][:5]} ... 묶음 크기 {[len(g) for g in groups]}")
+    dropped = DataLoader(plain, batch_size=32, drop_last=True)
+    print("  len(loader)", len(loader), "/ drop_last=True면", len(dropped))
+
+    print("[배치]")
+    xb, yb = next(iter(loader))
+    print("  x", tuple(xb.shape), xb.dtype, "/ y", tuple(yb.shape), yb.dtype)
+
+    print("[collate가 정하는 dtype]")
+    samples = {"int": [1, 0], "float": [1.0, 0.0],
+               "tensor": [torch.tensor(1.0), torch.tensor(0.0)]}
+    for name, batch in samples.items():
+        print(f"  {name:&lt;7}-&gt; {default_collate(batch).dtype}")
+    try:
+        default_collate([torch.zeros(1, 16, 16), torch.zeros(1, 18, 15)])
+    except RuntimeError as e:
+        print("  크기가 다르면:", str(e).splitlines()[0])
+
+    save_sheet(plain, aug)
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day12/tour.py
+open runs/day12/augment.png</code></pre></div>
+        <div class="out">예상 출력(x 자리와 첫 파일의 클래스는 직접 확인한다)<pre><code>[표본]
+  len 200 / data/shapes/train/xxxx/0000.png
+  x (1, 16, 16) torch.float32 0.00~1.00 / y () torch.float32
+[같은 번호를 8번 꺼내기]
+  증강 없음: 서로 다른 이미지 1가지
+  증강 있음: 서로 다른 이미지 x가지
+[번호 묶음]
+  1에폭 첫 묶음 [xx, xx, xx, xx, xx] ... 묶음 크기 [32, 32, 32, 32, 32, 32, 8]
+  2에폭 첫 묶음 [xx, xx, xx, xx, xx] ... 묶음 크기 [32, 32, 32, 32, 32, 32, 8]
+  len(loader) 7 / drop_last=True면 6
+[배치]
+  x (32, 1, 16, 16) torch.float32 / y (32,) torch.float32
+[collate가 정하는 dtype]
+  int    -&gt; torch.int64
+  float  -&gt; torch.float64
+  tensor -&gt; torch.float32
+  크기가 다르면: stack expects each tensor to be equal size, but got [1, 16, 16] at entry 0 and [1, 18, 15] at entry 1
+saved runs/day12/augment.png (400, 800)</code></pre></div>
+        <p>파이썬 <code>float</code>를 그대로 돌려주면 배치가 float64가 된다. MPS는 float64를 지원하지 않으므로 <code>.to("mps")</code>에서 멈춘다. 그래서 <code>__getitem__</code>이 dtype을 정한 텐서를 돌려준다.</p>
+        <p>저장한 그림에서 도형이 잘려 나가거나 종류가 바뀐 것처럼 보이는 칸이 없는지 본다. 학습에 들어가는 텐서를 그림으로 되돌려 확인하는 일은 새 데이터셋을 만들 때마다 한다.</p></li>
+
+      <li><h3>engine.py에 연결해 증강 전후를 비교하기</h3>
+        <p><code>engine.py</code>와 <code>model.py</code>는 고치지 않는다. 바뀐 것은 입력이 <code>[N, 256]</code>에서 <code>[N, 1, 16, 16]</code>이 된 점뿐이라 <code>nn.Flatten()</code>을 앞에 붙인다.</p>
+        <div class="code"><span class="file">labs/day12/train_folder.py</span><pre><code>"""Day 12: 파일 데이터셋과 DataLoader를 Day 11의 engine.py로 학습한다."""
+import argparse
+import time
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader
+
+from dataset import ROOT, ShapeFolder, make_transform
+from engine import evaluate, fit
+from model import MLP
+
+
+def correct(logit: torch.Tensor, y: torch.Tensor) -&gt; torch.Tensor:
+    return ((logit &gt; 0) == (y &gt; 0.5)).sum()
+
+
+def make_loader(ds: ShapeFolder, batch: int, shuffle: bool, workers: int,
+                seed: int = 0) -&gt; DataLoader:
+    return DataLoader(ds, batch_size=batch, shuffle=shuffle, num_workers=workers,
+                      persistent_workers=workers &gt; 0,
+                      generator=torch.Generator().manual_seed(seed))
+
+
+def pixel_stats(ds: ShapeFolder) -&gt; tuple[float, float]:
+    x = torch.stack([ds[i][0] for i in range(len(ds))])
+    return x.mean().item(), x.std().item()
+
+
+def parse_args() -&gt; argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--augment", action="store_true")
+    ap.add_argument("--n-train", type=int, default=200, help="최대 2000")
+    ap.add_argument("--epochs", type=int, default=200)
+    ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--device", choices=["cpu", "mps"], default="cpu")
+    ap.add_argument("--seed", type=int, default=0)
+    return ap.parse_args()
+
+
+def main() -&gt; None:
+    args = parse_args()
+    device = torch.device(args.device)
+    torch.manual_seed(args.seed)
+
+    plain = make_transform(False)
+    train_ds = ShapeFolder(ROOT, "train", make_transform(args.augment), args.n_train)
+    val_ds = ShapeFolder(ROOT, "val", plain)                # 검증에는 증강을 넣지 않는다
+    mean, std = pixel_stats(ShapeFolder(ROOT, "train", plain, args.n_train))
+    print(f"train {len(train_ds)} / val {len(val_ds)} / mean {mean:.3f} std {std:.3f}")
+
+    train_loader = make_loader(train_ds, 32, True, args.workers, args.seed)
+    val_loader = make_loader(val_ds, 256, False, 0)
+
+    model = nn.Sequential(nn.Flatten(), MLP(16 * 16, 32, mean=mean, std=std)).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    loss_fn = nn.BCEWithLogitsLoss()
+
+    t0 = time.perf_counter()
+    res = fit(model, train_loader, val_loader, loss_fn, opt, device,
+              args.epochs, correct, log_every=20)
+    print(f"{time.perf_counter() - t0:.1f}초")
+    vl, va = evaluate(model, val_loader, loss_fn, device, correct)
+    print(f"best epoch {res.best_epoch}: val loss {vl:.4f}, val acc {va:.1%}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day12/train_folder.py
+python labs/day12/train_folder.py --augment
+python labs/day12/train_folder.py --augment --device mps</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>train 200 / val 300 / mean 0.xxx std 0.xxx
+epoch     train       val  va_acc
+    1    0.xxxx    0.xxxx   xx.x%
+   20    0.xxxx    0.xxxx   xx.x%
+  ...
+  200    0.xxxx    0.xxxx   xx.x%
+xx.x초
+best epoch xx: val loss 0.xxxx, val acc xx.x%</code></pre></div>
+        <p>볼 곳은 세 군데다.</p>
+        <ul>
+          <li>파일 번호를 분할 안에서의 순서로 매겼으므로, 학습 200장과 검증 300장은 Day 11과 같은 이미지다. 증강 없는 결과는 Day 11의 AdamW 결과와 비슷해야 한다.</li>
+          <li>증강을 켜면 학습 손실이 더 천천히 내려가는 것이 보통이다. 외울 대상이 매번 바뀌기 때문이다. 검증 손실의 최저값과 그 에폭이 어떻게 달라지는지 적는다.</li>
+          <li>걸린 시간을 Day 11과 비교한다. 계산은 같은데 파일을 에폭마다 다시 열고 표본마다 파이썬 함수를 부르는 비용이 더해졌다.</li>
+        </ul></li>
+
+      <li><h3>워커 수에 따른 시간과 난수 함정 재기</h3>
+        <p>가벼운 표본(16×16 PNG)과 무거운 표본(1280×720 JPEG 디코딩)을 비교한다. JPEG은 디스크 대신 메모리에 둔 바이트를 매번 푼다.</p>
+        <div class="code"><span class="file">labs/day12/bench_workers.py</span><pre><code>"""Day 12: num_workers에 따른 한 바퀴 시간. 첫 바퀴에는 워커를 띄우는 시간이 들어간다."""
+import time
+
+import cv2
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+from dataset import ROOT, ShapeFolder, make_transform
+
+
+class JpegDecode(Dataset[torch.Tensor]):
+    """1280x720 JPEG을 풀어 224x224로 줄인다. 시간만 재므로 BGR 그대로 둔다."""
+
+    def __init__(self, n: int) -&gt; None:
+        rng = np.random.default_rng(0)
+        small = rng.integers(0, 256, (45, 80, 3), dtype=np.uint8)
+        frame = cv2.resize(small, (1280, 720), interpolation=cv2.INTER_CUBIC)
+        ok, self.buf = cv2.imencode(".jpg", frame)
+        if not ok:
+            raise RuntimeError("JPEG 인코딩 실패")
+        self.n = n
+
+    def __len__(self) -&gt; int:
+        return self.n
+
+    def __getitem__(self, i: int) -&gt; torch.Tensor:
+        img = cv2.imdecode(self.buf, cv2.IMREAD_COLOR)
+        img = cv2.resize(img, (224, 224), interpolation=cv2.INTER_AREA)
+        return torch.from_numpy(img).permute(2, 0, 1)
+
+
+def one_pass(loader: DataLoader) -&gt; float:
+    t0 = time.perf_counter()
+    for _ in loader:
+        pass
+    return time.perf_counter() - t0
+
+
+def main() -&gt; None:
+    datasets = {
+        "png 16x16": ShapeFolder(ROOT, "train", make_transform(True)),
+        "jpeg 720p": JpegDecode(2000),
+    }
+    print(f"{'dataset':&lt;11}{'workers':&gt;8}{'first(s)':&gt;10}{'second(s)':&gt;11}")
+    for name, ds in datasets.items():
+        for workers in (0, 1, 2, 4):
+            loader = DataLoader(ds, batch_size=32, num_workers=workers,
+                                persistent_workers=workers &gt; 0)
+            first, second = one_pass(loader), one_pass(loader)
+            print(f"{name:&lt;11}{workers:&gt;8}{first:&gt;10.2f}{second:&gt;11.2f}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><span class="file">labs/day12/worker_rng.py</span><pre><code>"""Day 12: Dataset이 들고 있는 numpy 난수기는 워커마다 똑같이 복제된다."""
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+
+class Draw(Dataset[tuple[int, int, int]]):
+    def __init__(self) -&gt; None:
+        self.rng = np.random.default_rng(0)
+
+    def __len__(self) -&gt; int:
+        return 8
+
+    def __getitem__(self, i: int) -&gt; tuple[int, int, int]:
+        return i, int(self.rng.integers(1000)), int(torch.randint(1000, ()))
+
+
+def main() -&gt; None:
+    loader = DataLoader(Draw(), batch_size=2, num_workers=2)
+    for epoch in (1, 2):
+        for idx, from_np, from_torch in loader:
+            print(f"epoch {epoch}  번호 {idx.tolist()}  "
+                  f"numpy {from_np.tolist()}  torch {from_torch.tolist()}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day12/bench_workers.py
+python labs/day12/worker_rng.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시. A~D는 같은 글자끼리 같은 숫자라는 뜻이다)<pre><code>dataset     workers  first(s)  second(s)
+png 16x16         0      x.xx       x.xx
+png 16x16         1      x.xx       x.xx
+...
+jpeg 720p         4      x.xx       x.xx
+
+epoch 1  번호 [0, 1]  numpy [A, B]  torch [xxx, xxx]
+epoch 1  번호 [2, 3]  numpy [A, B]  torch [xxx, xxx]
+epoch 1  번호 [4, 5]  numpy [C, D]  torch [xxx, xxx]
+epoch 1  번호 [6, 7]  numpy [C, D]  torch [xxx, xxx]
+epoch 2  번호 [0, 1]  numpy [A, B]  torch [xxx, xxx]
+...</code></pre></div>
+        <p>첫 표에서 first와 second의 차이가 워커를 띄우는 비용이다. 워커마다 <code>torch</code>를 다시 import하므로 가벼운 PNG에서는 이 비용을 되찾기 어렵다. JPEG에서는 워커가 늘수록 second가 줄어드는지, 어디서 멈추는지 본다.</p>
+        <p>두 번째 출력에서는 numpy 열이 두 워커에서 똑같고, 2에폭에도 처음부터 되풀이된다. 난수기의 상태가 pickle로 복제되기 때문이다. 증강을 이렇게 쓰면 다양성이 줄어도 오류가 나지 않는다. PyTorch는 워커마다 다른 시드를 torch 난수에 준다. v2 변환은 torch 난수를 쓰므로 안전하다. 직접 쓰는 변환도 난수는 <code>torch.rand</code>나 <code>torch.randint</code>로 뽑는다.</p></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><code>--n-train</code> 200과 2000, <code>--augment</code> 유무를 조합해 네 번 돌리고 최저 검증 손실을 2×2 표로 적는다. 증강의 이득이 데이터가 적을 때와 많을 때 어떻게 다른지 한 줄로 쓴다.</li>
+        <li><code>ShapeFolder.__init__</code>에서 이미지를 모두 읽어 uint8 텐서 하나로 들고 있게 바꾸고 학습 시간을 비교한다. 그다음 640×640 컬러 이미지 10,000장이면 메모리가 얼마나 필요한지 계산한다. 약 12.3GB가 나와야 한다. 어느 크기까지 이 방법을 쓸지 기준을 적는다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. torchvision의 <code>ImageFolder</code>로 <code>data/shapes/train</code>을 읽었다. <code>ImageFolder</code>는 폴더 이름을 정렬한 순서로 라벨을 매긴다. Day 11에서 학습한 모델을 이 데이터로 평가하면 정확도가 어떻게 나오나?</p>
+        <details><summary>답 보기</summary><code>circle</code>이 0, <code>rect</code>가 1이 되어 우리 라벨과 반대다. 정확도가 원래 90%였다면 10%로 나온다. 오류는 나지 않는다. 정확도가 50%보다 한참 낮으면 모델보다 라벨 번호부터 의심한다. 라벨 이름과 번호의 대응표는 가중치와 함께 저장해 두는 것이 안전하다.</details></div>
+      <div class="q"><p>2. <code>__getitem__</code>의 마지막 줄을 <code>return x, float(label)</code>로 바꿨더니 <code>--device mps</code>에서 dtype 오류가 난다. 원인은 어디에 있고 어디를 고쳐야 하나?</p>
+        <details><summary>답 보기</summary>기본 <code>collate</code>는 파이썬 <code>float</code> 목록을 float64 텐서로 만든다. MPS는 float64를 지원하지 않으므로 <code>engine.py</code>의 <code>y.to(device)</code>에서 멈춘다. 오류가 난 곳은 엔진이지만 고칠 곳은 데이터셋이다. <code>torch.tensor(label, dtype=torch.float32)</code>를 돌려준다.</details></div>
+      <div class="q"><p>3. 배치 하나를 준비하는 데 90ms, 학습하는 데 30ms가 걸린다. 워커를 몇 개 두면 학습이 기다리지 않나? 8개로 늘리면 더 빨라지나?</p>
+        <details><summary>답 보기</summary>준비 시간 ÷ 워커 수가 30ms 이하여야 하므로 3개다. 이때 배치당 30ms가 한계이고, 8개로 늘려도 학습 시간 30ms 아래로는 내려가지 않는다. 실제로는 전달 비용과 CPU 코어 경쟁이 있어 계산보다 하나쯤 더 필요할 수 있으므로 재서 정한다. 위 시간표에서 90과 30을 넣어 확인할 수 있다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.pytorch.org/docs/main/utils/data.html">PyTorch 문서: torch.utils.data</a> (워커와 난수, 플랫폼별 동작 항목)</li>
+      <li><a href="https://docs.pytorch.org/vision/stable/transforms.html">torchvision 문서: transforms v2</a></li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/data_loading_tutorial.html">PyTorch 튜토리얼: 커스텀 Dataset, DataLoader, Transforms</a></li>
+    </ul>
+    <p class="license">라이선스: PyTorch·torchvision·numpy(BSD 계열), OpenCV(Apache-2.0)는 상용 사용이 가능하다. 오늘 데이터는 직접 만든 합성 이미지이고, 사전학습 모델은 쓰지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 13. CNN 구조: 이미지를 한 줄로 펴지 않고 <code>[N, 1, H, W]</code> 그대로 받는 합성곱을 C++ 루프 관점으로 이해하고 출력 크기를 계산한다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const N=14,SZ=16,EPS=5,BOX=40;
+const CLS=['사각형','원'],DIR=['rect','circle'];
+
+/* ---- 난수와 예시 이미지 ---- */
+const rng=seed=>()=>{
+  seed=(seed+0x6D2B79F5)|0;
+  let t=Math.imul(seed^(seed>>>15),1|seed);
+  t=(t+Math.imul(t^(t>>>7),61|t))^t;
+  return ((t^(t>>>14))>>>0)/4294967296;
+};
+const gauss=r=>Math.sqrt(-2*Math.log(1-r()))*Math.cos(2*Math.PI*r());
+function makeImg(seed,label,h,w){
+  const r=rng(seed),d=new Uint8Array(h*w),q=3+Math.floor(r()*3);
+  const cx=q+1+Math.floor(r()*(w-2*q-2)),cy=q+1+Math.floor(r()*(h-2*q-2));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const a=x-cx,b=y-cy;
+    const inside=label?a*a+b*b<=q*q:Math.max(Math.abs(a),Math.abs(b))<=q;
+    d[y*w+x]=Math.max(0,Math.min(255,Math.round((inside?200:0)+35*gauss(r))));
+  }
+  return {h,w,d};
+}
+const HW=[[16,16],[18,15],[22,16],[16,24],[14,20],[20,20],[16,18],[24,16],[17,17],[16,21],[19,14],[15,15],[21,18],[16,16]];
+const label=i=>i%2;
+const cv=document.createElement('canvas');
+function url(m){
+  cv.width=m.w;cv.height=m.h;
+  const c=cv.getContext('2d'),p=c.createImageData(m.w,m.h);
+  for(let i=0;i<m.d.length;i++){
+    p.data[4*i]=p.data[4*i+1]=p.data[4*i+2]=m.d[i];
+    p.data[4*i+3]=255;
+  }
+  c.putImageData(p,0,0);
+  return cv.toDataURL();
+}
+const FIX=[],VAR=[];
+for(let i=0;i<N;i++){
+  FIX.push(makeImg(40+i,label(i),SZ,SZ));
+  VAR.push(makeImg(80+i,label(i),HW[i][0],HW[i][1]));
+}
+[...FIX,...VAR].forEach(m=>{m.u=url(m)});
+
+/* ---- 변환 ---- */
+const cfg={B:4,sh:true,dl:false,au:true,sz:false,rs:false};
+const src=i=>(cfg.sz?VAR:FIX)[i];
+function resize(m){
+  const d=new Uint8Array(SZ*SZ),lim=(v,hi)=>Math.max(0,Math.min(hi,v));
+  for(let y=0;y<SZ;y++)for(let x=0;x<SZ;x++){
+    const sy=lim((y+.5)*m.h/SZ-.5,m.h-1),sx=lim((x+.5)*m.w/SZ-.5,m.w-1);
+    const y0=Math.floor(sy),x0=Math.floor(sx),y1=Math.min(y0+1,m.h-1),x1=Math.min(x0+1,m.w-1),fy=sy-y0,fx=sx-x0;
+    const top=m.d[y0*m.w+x0]*(1-fx)+m.d[y0*m.w+x1]*fx,bot=m.d[y1*m.w+x0]*(1-fx)+m.d[y1*m.w+x1]*fx;
+    d[y*SZ+x]=Math.round(top*(1-fy)+bot*fy);
+  }
+  return {h:SZ,w:SZ,d};
+}
+const shapeOf=i=>cfg.sz&&!cfg.rs?HW[i]:[SZ,SZ];
+function draws(e,i){
+  const r=rng(e*1000+i*7+3),[h,w]=shapeOf(i);
+  return {hf:r()<.5,vf:r()<.5,dx:Math.round((r()*2-1)*.125*w),dy:Math.round((r()*2-1)*.125*h)};
+}
+function transformed(e,i){
+  let m=src(i);
+  if(cfg.rs)m=resize(m);
+  if(!cfg.au)return m;
+  const p=draws(e,i),d=new Uint8Array(m.h*m.w);
+  for(let y=0;y<m.h;y++)for(let x=0;x<m.w;x++){
+    let sy=y-p.dy,sx=x-p.dx;
+    if(sy<0||sx<0||sy>=m.h||sx>=m.w)continue;
+    if(p.vf)sy=m.h-1-sy;
+    if(p.hf)sx=m.w-1-sx;
+    d[y*m.w+x]=m.d[sy*m.w+sx];
+  }
+  return {h:m.h,w:m.w,d};
+}
+
+/* ---- 샘플러와 단계 목록 ---- */
+function order(e){
+  const o=Array.from({length:N},(_,i)=>i);
+  if(!cfg.sh)return o;
+  const r=rng(500+e);
+  for(let i=N-1;i>0;i--){
+    const j=Math.floor(r()*(i+1)),t=o[i];
+    o[i]=o[j];o[j]=t;
+  }
+  return o;
+}
+function mismatch(idx){
+  const a=shapeOf(idx[0]);
+  for(let j=1;j<idx.length;j++){
+    const b=shapeOf(idx[j]);
+    if(a[0]!==b[0]||a[1]!==b[1])return {a,b,j};
+  }
+  return null;
+}
+function build(e){
+  const o=order(e),bs=[];
+  for(let i=0;i<N;i+=cfg.B)bs.push(o.slice(i,i+cfg.B));
+  if(cfg.dl&&bs[bs.length-1].length<cfg.B)bs.pop();
+  const sq=[{s:'smp',b:0}];
+  for(let b=0;b<bs.length;b++){
+    const bad=mismatch(bs[b]);
+    sq.push({s:'bat',b},{s:'get',b},{s:'tf',b},{s:'col',b,bad});
+    if(bad)break;
+    sq.push({s:'use',b});
+  }
+  return {o,bs,sq};
+}
+const RANK={smp:0,bat:1,get:2,tf:3,col:4,use:5};
+const HEAD={smp:'smp',bat:'smp',get:'get',tf:'tf',col:'col',use:'use'};
+let ep=1,pos=0,run=build(1),sel='smp',track=null,timer=null;
+
+/* ---- 그림 뼈대 ---- */
+const HEADS=[
+  {id:'ds',y:0,h:116,t:'Dataset · 디스크의 파일 14개'},
+  {id:'smp',y:122,h:66,t:'sampler, batch_sampler · 번호만 섞고 묶는다'},
+  {id:'get',y:194,h:88,t:'__getitem__ · 번호 하나로 파일 하나를 연다 (uint8)'},
+  {id:'tf',y:288,h:88,t:'transform · 꺼낼 때마다 다시 계산한다 (float32)'},
+  {id:'col',y:382,h:70,t:'collate_fn · 표본을 텐서 하나로 쌓는다'},
+  {id:'use',y:458,h:46,t:'학습 루프 · engine.py'}
+];
+const fx=i=>8+(i%7)*62,fy=i=>27+Math.floor(i/7)*44;
+const svg=$('dia');
+svg.innerHTML=
+  HEADS.map(h=>`<rect class="blk" x="0" y="${h.y}" width="440" height="${h.h}" rx="5"/>`+
+    `<g class="hd" data-s="${h.id}" tabindex="0" role="button" aria-label="${h.t} 설명 보기"><rect x="2" y="${h.y+2}" width="436" height="21" rx="3"/><text x="10" y="${h.y+17}">${h.t}</text></g>`).join('')+
+  FIX.map((m,i)=>`<g class="fi" data-f="${i}" tabindex="0" role="button" aria-label="파일 ${i}번, ${CLS[label(i)]}, 이 번호 따라가기"><rect class="hit" x="${fx(i)}" y="${fy(i)}" width="60" height="${BOX}"/>`+
+    `<image id="im${i}" preserveAspectRatio="none"/><rect class="fr" x="${fx(i)}" y="${fy(i)}" width="${BOX}" height="${BOX}" rx="2"/><text x="${fx(i)+44}" y="${fy(i)+25}">${i}</text></g>`).join('')+
+  '<g id="dyn"></g>';
+const heads=[...svg.querySelectorAll('.hd')],files=[...svg.querySelectorAll('.fi')];
+const place=(m,x,y,base)=>{
+  const k=BOX/base,w=m.w*k,h=m.h*k;
+  return {x:x+(BOX-w)/2,y:y+(BOX-h)/2,w,h};
+};
+const image=(m,x,y,base)=>{
+  const p=place(m,x,y,base);
+  return `<image href="${m.u||url(m)}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"/>`;
+};
+const list=a=>`[${a.join(', ')}]`;
+const chw=s=>`[1, ${s[0]}, ${s[1]}]`;
+const num=n=>n.toLocaleString('en-US');
+
+/* ---- 지금 단계의 설명 한 줄 ---- */
+function message(c,idx){
+  const nb=run.bs.length;
+  switch(c.s){
+    case 'smp':return (cfg.sh?'번호 0~13을 새로 섞었다. ':'번호를 0부터 차례로 늘어놓았다. 에폭이 바뀌어도 같은 순서다. ')+'파일은 아직 하나도 열지 않았다.';
+    case 'bat':return `${c.b+1}번째 묶음은 ${list(idx)}이다. `+(cfg.dl&&nb*cfg.B<N?`남는 번호 ${N-nb*cfg.B}개는 이번 에폭에 쓰지 않는다.`:idx.length<cfg.B?`번호가 모자라 ${idx.length}개만 담겼다.`:`모두 ${nb}묶음이다.`);
+    case 'get':return `ds[${idx[0]}]부터 ${idx.length}번 부른다. 파일을 열어 uint8 텐서 ${idx.length}개를 만들었다.`;
+    case 'tf':return cfg.au?'표본마다 반전과 이동량을 새로 뽑아 적용하고 0~1 실수로 바꿨다.':'0~255 정수를 0~1 실수로 바꿨다. 무작위가 없어 언제 꺼내도 같다.';
+    case 'col':return c.bad?'표본의 크기가 달라 쌓지 못한다. RuntimeError로 학습이 멈춘다.':`${chw(shapeOf(idx[0]))} 텐서 ${idx.length}개를 연속된 버퍼 하나로 복사했다.`;
+    default:return `for x, y in loader가 배치를 받았다. 이번 에폭에 남은 배치는 ${nb-c.b-1}개다.`;
+  }
+}
+
+/* ---- 오른쪽 설명 ---- */
+const dl=rows=>'<dl>'+rows.filter(Boolean).map(([a,b,c])=>`<dt>${a}</dt><dd${c?' class="hook"':''}>${b}</dd>`).join('')+'</dl>';
+const head=(h,m)=>`<h2>${h}</h2><div class="mod">${m}</div>`;
+const moved=p=>`이동 (${p.dx}, ${p.dy})${p.hf?', 좌우 반전':''}${p.vf?', 상하 반전':''}`;
+function fileDetail(){
+  const i=track,lines=[];
+  let used=0;
+  for(let e=1;e<=EPS;e++){
+    const r=build(e),b=r.bs.findIndex(g=>g.includes(i));
+    if(b>=0)used++;
+    lines.push(`${e}에폭: `+(b<0?'버려짐':`${b+1}번째 배치${cfg.au?', '+moved(draws(e,i)):''}`));
+  }
+  const m=src(i);
+  return head(`ds[${i}]`,`<code>train/${DIR[label(i)]}/${String(i).padStart(4,'0')}.png</code> (예시 경로)`)+dl([
+    ['라벨',`<code>${label(i)}</code> · ${CLS[label(i)]}`],
+    ['파일 크기',`세로 ${m.h} × 가로 ${m.w}, uint8`],
+    ['에폭마다 놓이는 자리',lines.join('<br>')],
+    ['읽는 법',cfg.au?'파일은 하나인데 모델이 보는 이미지는 에폭마다 다르다. 이것이 증강이다.':'증강을 껐으므로 배치만 바뀌고 이미지는 항상 같다.'],
+    used<EPS?['drop_last',`5에폭 중 ${EPS-used}번 빠졌다. ${cfg.sh?'섞고 있으므로 빠지는 파일은 에폭마다 바뀐다.':'섞지 않으므로 항상 같은 파일이 빠진다. 이 파일은 영원히 학습에 쓰이지 않는다.'}`,1]:null
+  ]);
+}
+function detail(){
+  const c=run.sq[pos],idx=run.bs[c.b],nb=run.bs.length,last=run.bs[nb-1].length;
+  const D={
+    ds:()=>head('Dataset','<code>__init__</code>이 만든 경로 목록')+dl([
+      ['가진 것','(경로, 라벨) 쌍 14개. 이미지 데이터는 디스크에 있다.'],
+      ['C++로 보면','<code>std::vector&lt;std::pair&lt;path, int&gt;&gt;</code>를 감싼 읽기 전용 컨테이너다.'],
+      ['해 볼 것','파일 하나를 눌러 번호를 따라간다. 5에폭 동안 놓이는 자리가 나온다.'],
+      ['주의','폴더를 읽는 순서는 운영체제가 보장하지 않는다. 목록을 정렬해야 번호와 파일의 대응이 고정된다.',1]]),
+    smp:()=>head('sampler, batch_sampler',`<code>shuffle=${cfg.sh?'True':'False'}, batch_size=${cfg.B}, drop_last=${cfg.dl?'True':'False'}</code>`)+dl([
+      ['이번 에폭의 순서',`<code>${list(run.o)}</code>`],
+      ['배치 수',`<code>len(loader) = ${nb}</code>, 마지막 배치는 ${last}장`],
+      ['하는 일','정수만 다룬다. 이미지가 1억 화소여도 이 단계의 비용은 같다.'],
+      cfg.sh?['에폭이 바뀌면','순열을 새로 만든다. 에폭 슬라이더를 움직여 확인한다.']:['섞지 않으면','배치 구성이 매번 같다. 파일이 클래스별로 정렬돼 있으면 한 종류만 든 배치가 이어진다.',1],
+      cfg.dl&&nb*cfg.B<N?['버린 번호',`<code>${list(run.o.slice(nb*cfg.B))}</code>. 평가할 때는 쓰지 않는 옵션이다.`,1]:null]),
+    get:()=>head('__getitem__','<code>[ds[i] for i in batch]</code>')+dl([
+      ['지금',`<code>ds[${idx[0]}]</code> → x <code>${chw([src(idx[0]).h,src(idx[0]).w])}</code> uint8, 라벨 <code>${label(idx[0])}</code>`],
+      ['하는 일','파일을 열고 압축을 푼다. 배치 하나를 만드는 시간의 대부분이 보통 여기서 든다.'],
+      ['워커가 있으면','이 단계부터 collate까지를 워커 프로세스가 실행한다. 한 배치는 한 워커가 맡는다.'],
+      ['주의','<code>cv2.imread</code>는 실패해도 예외 없이 <code>None</code>을 준다. 여기서 검사하지 않으면 원인을 알기 어려운 오류로 뒤에서 멈춘다.',1]]),
+    tf:()=>{
+      const m=transformed(ep,idx[0]),hi=Math.max(...m.d),lo=Math.min(...m.d);
+      return head('transform',`<code>${cfg.rs?'Resize → ':''}${cfg.au?'Flip → Affine → ':''}ToDtype(scale=True)</code>`)+dl([
+        [`지금 ds[${idx[0]}]`,(cfg.au?moved(draws(ep,idx[0]))+'<br>':'')+`값 ${lo}~${hi} → <code>${(lo/255).toFixed(3)}~${(hi/255).toFixed(3)}</code>`],
+        ['하는 일','결과를 저장하지 않는다. 다음 에폭에 같은 번호가 오면 파일을 다시 열고 난수도 다시 뽑는다.'],
+        cfg.au?['검증 데이터라면','무작위 증강을 끈다. 버튼을 꺼서 에폭을 바꿔도 이미지가 그대로인지 확인한다.']:['학습 데이터라면','라벨을 바꾸지 않는 증강을 넣어 본다.'],
+        cfg.rs?['Resize','가로세로 비율이 바뀐 이미지는 모양이 눌린다. 비율을 지키려면 여백을 채우거나 잘라 낸다.']:null]);
+    },
+    col:()=>head('collate_fn','기본값은 <code>default_collate</code>')+dl([
+      c.bad?['오류',`<code>stack expects each tensor to be equal size, but got ${chw(c.bad.a)} at entry 0 and ${chw(c.bad.b)} at entry ${c.bad.j}</code>`,1]:null,
+      c.bad?['해결','<b>Resize 추가</b>를 켠다. 또는 여백을 채우는 <code>collate_fn</code>을 직접 써서 넘긴다. 탐지 모델은 두 번째 방법을 자주 쓴다.']:null,
+      ['하는 일','(x, y) 쌍의 목록을 x 묶음과 y 묶음으로 나누고, 앞에 배치 축을 만들어 이어 붙인다.'],
+      c.bad?null:['크기',`${idx.length} × 1 × ${shapeOf(idx[0]).join(' × ')} × 4바이트 = <code>${num(idx.length*shapeOf(idx[0])[0]*shapeOf(idx[0])[1]*4)}</code>바이트`],
+      ['C++로 보면','흩어진 버퍼 여러 개를 연속된 버퍼 하나로 <code>memcpy</code>하는 일이다. 그래서 크기가 모두 같아야 한다.'],
+      ['dtype','파이썬 <code>int</code>는 int64, <code>float</code>는 float64가 된다.']]),
+    use:()=>head('학습 루프','<code>for x, y in loader:</code>')+dl([
+      ['받는 것',`x와 y 텐서 한 쌍. 에폭마다 ${nb}번 받는다.`],
+      ['바뀌지 않은 것','Day 11의 <code>engine.py</code>는 (x, y)가 나온다는 것만 안다. 한 줄도 고치지 않는다.'],
+      ['장치','DataLoader는 CPU 텐서를 준다. 장치로 옮기는 일은 엔진의 <code>x.to(device)</code>가 한다.'],
+      ['마지막 배치',last<cfg.B?`${last}장뿐이다. Day 11에서 손실에 배치 크기를 곱해 더한 이유다.`:'다른 배치와 크기가 같다.']]),
+    f:fileDetail
+  };
+  $('det').innerHTML=D[sel]();
+}
+
+/* ---- 그리기 ---- */
+function dynamic(c,idx){
+  const k=RANK[c.s],nb=run.bs.length,rawBase=cfg.sz?24:SZ,tfBase=cfg.sz&&!cfg.rs?24:SZ;
+  let s='';
+  run.o.forEach((n,p)=>{
+    const x=14+p*29.5,b=Math.floor(p/cfg.B);
+    const cls=['ce',k>=1&&b===c.b?'on':'',k>=1&&b<c.b?'done':'',b>=nb?'drop':'',n===track?'tr':''].join(' ');
+    s+=`<g class="${cls}"><rect x="${x}" y="150" width="26" height="30" rx="3"/><text x="${x+13}" y="170" text-anchor="middle">${n}</text></g>`;
+    if(k>=1&&p>0&&p%cfg.B===0)s+=`<line class="sep" x1="${x-1.75}" x2="${x-1.75}" y1="147" y2="183"/>`;
+  });
+  idx.forEach((n,j)=>{
+    const x=10+j*53,t=n===track?' tr':'',mid=x+BOX/2;
+    if(k>=2)s+=image(src(n),x,221,rawBase)+`<text class="sm" x="${mid}" y="275" text-anchor="middle">${n} ${CLS[label(n)]}</text>`;
+    s+=`<rect class="fr${k>=2?'':' wait'}${k===2?' use':''}${t}" x="${x}" y="221" width="${BOX}" height="${BOX}" rx="2"/>`;
+    if(k>=3){
+      const p=draws(ep,n),h=shapeOf(n);
+      s+=image(transformed(ep,n),x,315,tfBase)+`<text class="sm" x="${mid}" y="369" text-anchor="middle">${cfg.au?`${p.dx},${p.dy}${p.hf?'↔':''}${p.vf?'↕':''}`:`${h[0]}×${h[1]}`}</text>`;
+    }
+    s+=`<rect class="fr${k>=3?'':' wait'}${k===3?' use':''}${t}" x="${x}" y="315" width="${BOX}" height="${BOX}" rx="2"/>`;
+  });
+  const h=shapeOf(idx[0]),shape=`[${idx.length}, 1, ${h[0]}, ${h[1]}]`;
+  if(k<4)s+='<text class="sm" x="12" y="426">아직 쌓지 않았다</text>';
+  else if(c.bad)s+=`<text class="cd er" x="12" y="424">RuntimeError: stack expects each tensor to be</text><text class="cd er" x="12" y="442">equal size: ${chw(c.bad.a)}, ${chw(c.bad.b)}</text>`;
+  else s+=`<text class="cd" x="12" y="424">x ${shape} float32</text><text class="cd" x="12" y="442">y [${idx.length}] float32 = ${list(idx.map(label))}</text>`;
+  s+=k===5?`<text class="cd" x="12" y="495">for x, y in loader:   # ${c.b+1}/${nb}번째 배치</text>`:
+    `<text class="sm" x="12" y="495">${c.bad?'배치가 여기까지 오지 못한다':`지금까지 받은 배치 ${c.b} / ${nb}`}</text>`;
+  $('dyn').innerHTML=s;
+}
+const playBtn=$('play');
+function draw(){
+  const c=run.sq[pos],idx=run.bs[c.b],k=RANK[c.s],live=timer?'off':'polite';
+  $('now').setAttribute('aria-live',live);$('det').setAttribute('aria-live',live);
+  heads.forEach(el=>{
+    el.classList.toggle('on',el.dataset.s===HEAD[c.s]);
+    el.classList.toggle('sel',el.dataset.s===sel);
+  });
+  files.forEach((el,i)=>{
+    el.classList.toggle('use',k>=1&&idx.includes(i));
+    el.classList.toggle('tr',i===track);
+    const m=src(i),p=place(m,fx(i),fy(i),cfg.sz?24:SZ),im=$('im'+i);
+    im.setAttribute('href',m.u);
+    im.setAttribute('x',p.x);im.setAttribute('y',p.y);
+    im.setAttribute('width',p.w);im.setAttribute('height',p.h);
+  });
+  dynamic(c,idx);
+  $('bo').textContent=String(cfg.B);
+  $('eo').textContent=ep+' / '+EPS;
+  $('ep').value=String(ep);
+  $('now').innerHTML=`<span>${ep}에폭 · ${pos+1}/${run.sq.length}</span>${message(c,idx)}`;
+  $('prev').disabled=ep===1&&pos===0;
+  $('next').disabled=!!c.bad||(ep===EPS&&pos===run.sq.length-1);
+  detail();
+}
+function setEpoch(e){ep=e;run=build(e)}
+function move(d){
+  if(d>0){
+    if(run.sq[pos].bad)return false;
+    if(pos<run.sq.length-1)pos++;
+    else if(ep<EPS){setEpoch(ep+1);pos=0}
+    else return false;
+  }else{
+    if(pos>0)pos--;
+    else if(ep>1){setEpoch(ep-1);pos=run.sq.length-1}
+    else return false;
+  }
+  sel=HEAD[run.sq[pos].s];
+  return true;
+}
+function stop(){clearInterval(timer);timer=null;playBtn.textContent='재생'}
+function play(){
+  if(timer){stop();draw();return}
+  if(run.sq[pos].bad||(ep===EPS&&pos===run.sq.length-1)){pos=0;sel='smp'}
+  else move(1);
+  playBtn.textContent='멈춤';
+  timer=setInterval(()=>{
+    if(pos===run.sq.length-1||!move(1)){stop();draw();return}
+    draw();
+  },matchMedia('(prefers-reduced-motion: reduce)').matches?2000:1300);
+  draw();
+}
+playBtn.addEventListener('click',play);
+$('next').addEventListener('click',()=>{stop();move(1);draw()});
+$('prev').addEventListener('click',()=>{stop();move(-1);draw()});
+/* 설정을 바꾸면 그 설정이 드러나는 단계로 옮긴다 */
+function jump(step,fromEnd){
+  const at=run.sq.map((q,i)=>q.s===step?i:-1).filter(i=>i>=0);
+  pos=fromEnd?at[at.length-1]:at[0];
+  sel=HEAD[step];
+}
+$('tog').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  stop();
+  const k=b.dataset.k;
+  cfg[k]=!cfg[k];
+  b.setAttribute('aria-pressed',String(cfg[k]));
+  run=build(ep);
+  if(k==='sh')jump('smp');
+  else if(k==='dl')jump('bat',true);
+  else if(k==='au')jump('tf');
+  else jump('col');
+  draw();
+});
+$('bs').addEventListener('input',e=>{
+  stop();cfg.B=Number(e.target.value);run=build(ep);jump('bat');draw();
+});
+$('ep').addEventListener('input',e=>{
+  stop();
+  const keep=pos;
+  setEpoch(Number(e.target.value));
+  pos=Math.min(keep,run.sq.length-1);
+  if(sel!=='f'&&sel!=='ds')sel=HEAD[run.sq[pos].s];
+  draw();
+});
+function pickHead(id){
+  stop();sel=id;
+  if(id!=='ds'&&HEAD[run.sq[pos].s]!==id){
+    const b=run.sq[pos].b,at=run.sq.findIndex(q=>q.b===b&&q.s!=='smp'&&HEAD[q.s]===id);
+    if(at>=0)pos=at;
+  }
+  draw();
+}
+function pickFile(i){stop();track=i;sel='f';draw()}
+const bind=(el,fn)=>{
+  el.addEventListener('click',fn);
+  el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}});
+};
+heads.forEach(el=>bind(el,()=>pickHead(el.dataset.s)));
+files.forEach((el,i)=>bind(el,()=>pickFile(i)));
+draw();
+
+/* ---- 워커 시간표 ---- */
+const K=8;
+function simulate(W,c,g){
+  const load=[],train=[],take=[],free=new Array(W).fill(0);
+  let t=0;
+  for(let k=0;k<K;k++){
+    if(W===0){
+      load.push({w:0,s:t,e:t+c});
+      t+=c;
+    }else{
+      const w=k%W,sent=k<2*W?0:take[k-2*W],s=Math.max(free[w],sent);
+      free[w]=s+c;
+      load.push({w,s,e:s+c});
+      t=Math.max(t,s+c);
+      take.push(t);
+    }
+    train.push({s:t,e:t+g});
+    t+=g;
+  }
+  return {load,train,end:t};
+}
+function drawTime(){
+  const W=Number($('w').value),c=Number($('c').value),g=Number($('g').value);
+  const r=simulate(W,c,g),full=K*(c+g),X0=56,X1=432,px=v=>X0+v/full*(X1-X0),PH=28;
+  const main=W;
+  const bar=(cls,o,row,k)=>{
+    const x=px(o.s),w=px(o.e)-x;
+    return `<rect class="${cls}" x="${x}" y="${row*PH+3}" width="${w}" height="22"/>`+(w>9?`<text class="bn" x="${x+w/2}" y="${row*PH+18}" text-anchor="middle">${k}</text>`:'');
+  };
+  let s='';
+  for(let i=0;i<W;i++)s+=`<text class="ln" x="2" y="${i*PH+19}">워커 ${i}</text>`;
+  s+=`<text class="ln" x="2" y="${main*PH+19}">메인</text>`;
+  r.load.forEach((o,k)=>{s+=bar('bl',o,W===0?0:o.w,k)});
+  r.train.forEach((o,k)=>{s+=bar('bt',o,main,k)});
+  s+=`<line class="ax" x1="${X0}" x2="${X1}" y1="147" y2="147"/>`;
+  [0,.5,1].forEach(v=>{
+    s+=`<line class="ax" x1="${px(v*full)}" x2="${px(v*full)}" y1="147" y2="152"/><text class="sm" x="${px(v*full)}" y="165" text-anchor="${v===0?'start':v===1?'end':'middle'}">${v*full}${v===1?' ms':''}</text>`;
+  });
+  $('tl').innerHTML=s;
+  $('wo').textContent=String(W);
+  $('co').textContent=c+' ms';
+  $('go').textContent=g+' ms';
+  const need=Math.ceil(c/g);
+  $('tnow').innerHTML=`<span>${r.end} ms</span>배치 8개를 마쳤다. 전체 시간 중 학습에 쓴 비율은 ${Math.round(K*g/r.end*100)}%다. `+
+    (W===0?`학습은 배치마다 ${c} ms를 기다린다.`:W>=need?'첫 배치 뒤로는 학습이 데이터를 기다리지 않는다. 워커를 더 늘려도 거의 줄지 않는다.':`아직 데이터가 늦다. 이 조건에서는 워커가 ${need}개 필요하다.`);
+}
+['w','c','g'].forEach(id=>$(id).addEventListener('input',drawTime));
+drawTime();
+}
+</script>
+</body>
+</html>
