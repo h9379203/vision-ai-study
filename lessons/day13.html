@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 13. CNN 구조 · Vision AI 70일</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Sans+KR:wght@400;700;900&family=Sofia+Sans+Condensed:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+/* 이 교안 전용: 합성곱 그림과 층 쌓기 계산기 */
+#dia{max-width:580px}
+.sl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 20px;margin-bottom:10px}
+.cell{cursor:pointer}
+.bx{fill:var(--ul);stroke:var(--line);stroke-width:1}
+.pd{fill:var(--u);stroke:var(--line);stroke-width:1;stroke-dasharray:2 2}
+.tp{fill:var(--ac)}.tn{fill:var(--ink)}
+.num{text-anchor:middle;fill:var(--ink);font-weight:600;pointer-events:none}
+.num.z{fill:var(--mut);font-weight:400}
+.cap{font-size:12px;font-weight:600;fill:var(--ink)}
+.capm{font-size:12px;fill:var(--mut)}
+.big{font-weight:900}
+.un{stroke:var(--ink);stroke-width:1.5;opacity:.6;pointer-events:none}
+.oc:not(.done) .tint,.oc:not(.done) text{opacity:0}
+#win,#cur{fill:none;stroke:var(--ac);stroke-width:3;pointer-events:none;transition:transform .16s ease}
+#isel,#hit{fill:none;stroke:var(--ac2);stroke-width:3;pointer-events:none}
+.calc{font:14px/1.6 ui-monospace,"SF Mono",Consolas,monospace;overflow-wrap:anywhere}
+.formula{font:600 clamp(16px,2.6vw,24px)/1.4 ui-monospace,"SF Mono",Consolas,monospace;border-left:4px solid var(--ac);padding:6px 0 6px 16px;margin:0 0 18px}
+.scroll{overflow-x:auto;max-width:900px}
+#stack td:nth-child(n+4),#stack th:nth-child(n+4){text-align:right}
+#stack tfoot td{font-weight:600;border-top:2px solid var(--ink)}
+.rf{display:block;height:8px;background:var(--u);border-radius:2px;margin-top:4px;min-width:90px;overflow:hidden}
+.rf i{display:block;height:100%;background:var(--ac)}
+</style>
+</head>
+<body>
+<nav class="top"><a class="home" href="../">Vision AI 70일</a><span>Day 13 / 70 · 2주차</span><span class="sp"></span><a data-nav="prev" hidden>← 이전</a><a data-nav="next" hidden>다음 →</a></nav>
+
+<header class="wrap">
+  <p class="kicker">Day 13 · CNN 구조</p>
+  <h1>Conv2d 한 줄은 같은 가중치를 모든 위치에 다시 쓰는 여섯 겹 루프다</h1>
+  <p class="lead"><b>재생</b>을 누르면 작은 창이 입력 위를 옮겨 다니며 출력을 한 칸씩 채우고, 슬라이더로 창 크기·보폭·패딩을 바꾸면 출력 크기가 바로 다시 계산된다. 출력 칸을 누르면 그 값이 나온 계산이, 입력 칸을 누르면 그 픽셀을 읽는 출력 칸이 표시된다.</p>
+  <ul class="meta">
+    <li><span class="lab">오늘 목표</span><ul>
+      <li>합성곱과 최대 풀링을 C++ 루프로 쓰고 PyTorch와 값이 같은지 확인한다</li>
+      <li>출력 크기, 가중치 수, 곱셈 수를 손으로 계산한다</li>
+      <li>작은 CNN을 만들어 Day 11의 MLP와 같은 데이터로 비교한다</li></ul></li>
+    <li><span class="lab">예상 시간</span>90분</li>
+    <li><span class="lab">준비물</span>Day 1의 <code>.venv</code>, Day 12의 <code>labs/day12/</code>와 <code>data/shapes</code>, <code>clang++</code>(Xcode Command Line Tools). 데이터·모델 다운로드 없음</li>
+  </ul>
+</header>
+
+<main>
+<div class="wrap stage">
+  <div>
+    <div class="ctl" id="ops" role="group" aria-label="창이 하는 계산">
+      <button data-op="v" aria-pressed="true">세로 경계</button>
+      <button data-op="h" aria-pressed="false">가로 경계</button>
+      <button data-op="a" aria-pressed="false">평균</button>
+      <button data-op="m" aria-pressed="false">최대 풀링</button>
+    </div>
+    <div class="sl">
+      <label class="slider"><span>입력 크기 N <output id="on">8</output></span><input type="range" id="rn" min="5" max="9" value="8"></label>
+      <label class="slider"><span>창 크기 K <output id="ok">3</output></span><input type="range" id="rk" min="2" max="5" value="3"></label>
+      <label class="slider"><span>보폭(stride) S <output id="os">1</output></span><input type="range" id="rs" min="1" max="3" value="1"></label>
+      <label class="slider"><span>패딩(padding) P <output id="op">1</output></span><input type="range" id="rp" min="0" max="2" value="1"></label>
+    </div>
+    <div class="ctl">
+      <button class="go" id="play">재생</button>
+      <button id="prev">이전 칸</button>
+      <button id="next">다음 칸</button>
+      <button id="full">끝까지 채우기</button>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <figure>
+      <svg id="dia" viewBox="0 0 440 570" role="group" aria-label="위쪽은 숫자로 채운 입력 격자와 그 위의 창, 가중치와 창이 읽은 값. 아래쪽은 한 칸씩 채워지는 출력 격자와 출력 크기 계산식"></svg>
+      <figcaption>입력은 어두운 배경(0~1) 위의 밝은 사각형(8~9)이다. 점선 칸은 패딩, 사선이 그어진 칸은 어느 창도 읽지 않는 픽셀이다. 출력은 양수가 강조색, 음수가 회색이고 절댓값이 클수록 진하다. 모든 값은 이 페이지에서 계산한다.</figcaption>
+    </figure>
+  </div>
+  <aside class="det" id="det" aria-live="polite"></aside>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>출력 크기는 창이 놓일 수 있는 시작점의 개수다</h2>
+    <p class="formula">출력 = (N + 2P − K) / S + 1 &nbsp; // 정수 나눗셈</p>
+    <p class="sub">패딩까지 넣은 길이는 N + 2P다. 길이 K인 창의 시작점은 0부터 N + 2P − K까지 놓을 수 있고, 그것을 S칸 간격으로 센다. 마지막의 1은 시작점 0이다. 세로와 가로를 따로 계산한다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>설정</th><th>계산</th><th>결과</th><th>쓰는 곳</th></tr></thead>
+      <tbody>
+        <tr><td>K3 S1 P1</td><td>(16 + 2 − 3) / 1 + 1</td><td>16 → 16</td><td>크기를 지키는 기본 합성곱</td></tr>
+        <tr><td>K3 S1 P0</td><td>(16 + 0 − 3) / 1 + 1</td><td>16 → 14</td><td>패딩을 빼면 층마다 2씩 줄어든다</td></tr>
+        <tr><td>K3 S2 P1</td><td>(16 + 2 − 3) / 2 + 1 = 7 + 1</td><td>16 → 8</td><td>합성곱으로 반 줄이기</td></tr>
+        <tr><td>K2 S2 P0</td><td>(16 + 0 − 2) / 2 + 1</td><td>16 → 8</td><td>풀링으로 반 줄이기</td></tr>
+        <tr><td>K1 S1 P0</td><td>(16 + 0 − 1) / 1 + 1</td><td>16 → 16</td><td>크기는 그대로 두고 채널만 섞는다</td></tr>
+        <tr><td>K7 S2 P3</td><td>(224 + 6 − 7) / 2 + 1 = 111 + 1</td><td>224 → 112</td><td>ResNet의 첫 층(Day 20)</td></tr>
+      </tbody>
+    </table></div>
+    <p>홀수 K에 S = 1이면 P = (K − 1) / 2가 크기를 지킨다. 짝수 K는 양쪽에 같은 수의 패딩을 넣어서는 크기를 지킬 수 없다. 그래서 3×3과 5×5가 많이 쓰인다.</p>
+    <p class="note">나눗셈의 나머지는 버려진다. 위 그림에서 P = 0, S = 2로 두면 오른쪽과 아래 한 줄에 사선이 생긴다. 오류도 경고도 없이 그 픽셀이 결과에서 빠진다. 기본값도 다르다. <code>nn.Conv2d</code>의 stride 기본값은 1이지만 <code>nn.MaxPool2d</code>의 기본값은 창 크기와 같은 값이다.</p>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>채널은 그림의 네 겹 루프에 두 겹을 더한다</h2>
+    <p class="sub">위 그림은 <code>oy, ox, ky, kx</code> 네 겹이다. 입력 채널을 모두 더하는 <code>c</code>와 필터를 바꿔 가며 반복하는 <code>m</code>이 붙으면 실제 <code>Conv2d</code>가 된다. 배치까지 세면 일곱 겹이다.</p>
+    <div class="code"><pre><code>for (int m = 0; m &lt; M; ++m)                  // 출력 채널: 필터 하나가 채널 하나를 만든다
+  for (int oy = 0; oy &lt; OH; ++oy)            // 출력 행
+    for (int ox = 0; ox &lt; OW; ++ox) {        // 출력 열
+      float sum = bias[m];
+      for (int c = 0; c &lt; C; ++c)            // 입력 채널: 전부 읽어 한 값에 더한다
+        for (int ky = 0; ky &lt; K; ++ky)
+          for (int kx = 0; kx &lt; K; ++kx)
+            sum += w[m][c][ky][kx] * in[c][oy*S - P + ky][ox*S - P + kx];
+      out[m][oy][ox] = sum;                  // 패딩 범위 검사는 생략했다
+    }</code></pre></div>
+    <div class="steps">
+      <div class="st"><div class="who">입력</div><div class="what">[C, H, W]</div><div>첫 층에서는 흑백 1, RGB 3. 그 뒤로는 앞 층이 만든 특징 맵의 수</div></div>
+      <div class="st"><div class="who">가중치</div><div class="what">[M, C, K, K]</div><div><code>w[m][c]</code>에 <code>oy</code>, <code>ox</code>가 없다. 위치와 상관없이 같은 값을 쓴다는 뜻이다</div></div>
+      <div class="st"><div class="who">출력</div><div class="what">[M, H′, W′]</div><div>채널 m은 "필터 m이 찾는 무늬가 어디에 얼마나 강한가"를 적은 지도다</div></div>
+      <div class="st"><div class="who">학습하는 수</div><div class="what">M × (C·K² + 1)</div><div>식에 H와 W가 없다. 이미지가 커져도 가중치 수는 그대로다</div></div>
+    </div>
+    <p>그림의 세로 경계 필터는 사람이 정한 값이다. 학습에서는 이 K×K×C개의 수를 경사하강법이 정한다. 수학의 합성곱은 커널을 뒤집어 곱하지만 딥러닝 라이브러리는 뒤집지 않고 그대로 곱한다. 값은 어차피 학습하므로 차이가 없고, 손으로 만든 커널을 넣을 때만 신경 쓰면 된다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>합성곱은 가중치를 줄이는 대신 곱셈을 더 한다</h2>
+    <p class="sub">오늘 실습의 두 모델을 16×16 이미지 한 장 기준으로 센 값이다. MLP는 Day 11의 256 → 32 → 1, CNN은 합성곱 두 층과 선형 층 하나다.</p>
+    <div class="bars">
+      <div class="bar"><div class="lab"><b>가중치 수 · MLP</b><span>8,257</span></div><div class="tr"><div class="fl" style="width:100%"></div></div></div>
+      <div class="bar"><div class="lab"><b>가중치 수 · CNN</b><span>1,505</span></div><div class="tr"><div class="fl" style="width:18.2%"></div></div></div>
+      <div class="bar"><div class="lab"><b>곱셈 수 · MLP</b><span>8,224</span></div><div class="tr"><div class="fl" style="width:8.9%"></div></div></div>
+      <div class="bar"><div class="lab"><b>곱셈 수 · CNN</b><span>92,416</span></div><div class="tr"><div class="fl" style="width:100%"></div></div></div>
+    </div>
+    <div class="cmp" style="margin-top:26px">
+      <div><h3>선형 층: 위치마다 다른 가중치</h3>
+        <p>픽셀마다 전용 가중치가 있다. 왼쪽 위에서 배운 모서리를 오른쪽 아래에서 쓰지 못하므로 위치마다 따로 배워야 한다.</p>
+        <p style="color:var(--mut)">1920×1080 RGB를 그대로 펴서 뉴런 32개에 연결하면 가중치가 약 1억 9,900만 개, float32로 약 796MB다. 첫 층 하나의 크기다.</p></div>
+      <div><h3>합성곱 층: 위치를 옮겨도 같은 가중치</h3>
+        <p>가까운 픽셀만 보고(지역성), 같은 필터를 모든 위치에 쓴다(가중치 공유). 물체가 옮겨 가면 특징 맵의 반응도 같은 만큼 옮겨 간다.</p>
+        <p style="color:var(--mut)">같은 RGB 입력에 3×3 필터 32개면 32 × (3·9 + 1) = 896개다. 해상도가 달라도 896개다.</p></div>
+    </div>
+    <p class="note" style="margin-top:22px">그래서 모델 파일의 크기와 추론 속도는 따로 봐야 한다. 가중치 수는 파일 크기와 메모리를, 곱셈 수(MACs)는 계산 시간을 어림하게 해 준다. 입력의 가로세로를 2배로 키우면 합성곱의 가중치는 그대로이고 곱셈은 4배가 된다. Day 50부터 다룰 Edge 추론에서 입력 해상도를 먼저 줄여 보는 이유다.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>반으로 줄이고 쌓으면 3×3 창도 넓은 곳을 본다</h2>
+    <p class="sub">최대 풀링은 창 안의 가장 큰 값만 남긴다. 가중치가 없고, 채널을 섞지 않고 채널마다 따로 계산한다. 크기가 반이 되면 다음 층의 3×3은 원래 이미지에서 두 배 간격으로 떨어진 곳을 읽는다. 출력 한 칸이 영향을 받는 입력 범위를 수용 영역(receptive field)이라고 한다.</p>
+    <div class="ctl" id="isz" role="group" aria-label="입력 크기">
+      <button data-n="16" aria-pressed="true">입력 16</button>
+      <button data-n="28" aria-pressed="false">입력 28</button>
+      <button data-n="224" aria-pressed="false">입력 224</button>
+    </div>
+    <div class="ctl" role="group" aria-label="층 추가와 삭제">
+      <button id="addc">+ Conv 3×3</button>
+      <button id="adds">+ Conv 3×3, S2</button>
+      <button id="addp">+ MaxPool 2×2</button>
+      <button id="pop">마지막 층 빼기</button>
+    </div>
+    <div class="scroll" aria-live="polite"><table id="stack"></table></div>
+    <p style="color:var(--mut);font-size:14px">흑백 입력 기준이다. 합성곱은 모두 P = 1이고, 출력 채널은 8에서 시작해 크기를 반으로 줄일 때마다 두 배로 둔다. 처음 상태가 오늘 실습의 CNN이다. ReLU는 크기와 가중치를 바꾸지 않아 뺐다. 수용 영역은 가장자리를 무시한 이론값이고, 막대는 입력 한 변에 대한 비율이다.</p>
+    <p>오늘 데이터의 도형은 지름이 7~11픽셀이다. 합성곱 한 층(3×3)만으로는 모서리 조각밖에 보지 못하고, 두 번 줄인 뒤의 10×10이면 도형 대부분이 들어온다. 작은 물체를 찾을 때는 반대로 너무 줄이면 물체가 한 칸 안으로 사라진다. Day 25에서 탐지 모델의 넥을 볼 때 이 문제가 다시 나온다.</p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <h2>실습</h2>
+    <ol class="lab">
+      <li><h3>합성곱과 풀링을 C++ 루프로 쓰기</h3>
+        <p>위의 여섯 겹 루프를 실제로 컴파일한다. 배열은 모두 CHW 순서의 연속된 float32이고, Python에서 <code>ctypes</code>로 부를 수 있게 <code>extern "C"</code>로 내보낸다.</p>
+        <div class="code"><pre><code>cd ~/vision-ai-study
+source .venv/bin/activate
+mkdir -p labs/day13 build/day13
+cp labs/day12/dataset.py labs/day12/engine.py labs/day12/model.py labs/day12/train_folder.py labs/day13/
+ls data/shapes        # 없으면 python labs/day12/make_files.py</code></pre></div>
+        <div class="code"><span class="file">labs/day13/conv.cpp</span><pre><code>// Day 13: Conv2d(groups=1, dilation=1)와 MaxPool2d를 루프로 쓴다. 배열은 모두 CHW float32.
+#include &lt;algorithm&gt;
+#include &lt;limits&gt;
+
+static int out_size(int n, int k, int s, int p) { return (n + 2 * p - k) / s + 1; }
+
+extern "C" void conv2d(const float* in, int C, int H, int W,
+                       const float* w, const float* bias,
+                       int M, int K, int S, int P, float* out) {
+    const int OH = out_size(H, K, S, P);
+    const int OW = out_size(W, K, S, P);
+    for (int m = 0; m &lt; M; ++m) {
+        for (int oy = 0; oy &lt; OH; ++oy) {
+            for (int ox = 0; ox &lt; OW; ++ox) {
+                float sum = bias[m];
+                for (int c = 0; c &lt; C; ++c) {
+                    for (int ky = 0; ky &lt; K; ++ky) {
+                        const int y = oy * S - P + ky;
+                        if (y &lt; 0 || y &gt;= H) continue;      // 패딩은 0이라 더할 것이 없다
+                        for (int kx = 0; kx &lt; K; ++kx) {
+                            const int x = ox * S - P + kx;
+                            if (x &lt; 0 || x &gt;= W) continue;
+                            sum += w[((m * C + c) * K + ky) * K + kx] * in[(c * H + y) * W + x];
+                        }
+                    }
+                }
+                out[(m * OH + oy) * OW + ox] = sum;
+            }
+        }
+    }
+}
+
+// 패딩 없는 최대 풀링. 채널마다 따로 계산하므로 출력 채널 수는 C 그대로다.
+extern "C" void max_pool2d(const float* in, int C, int H, int W, int K, int S, float* out) {
+    const int OH = out_size(H, K, S, 0);
+    const int OW = out_size(W, K, S, 0);
+    for (int c = 0; c &lt; C; ++c) {
+        for (int oy = 0; oy &lt; OH; ++oy) {
+            for (int ox = 0; ox &lt; OW; ++ox) {
+                float best = -std::numeric_limits&lt;float&gt;::infinity();
+                for (int ky = 0; ky &lt; K; ++ky)
+                    for (int kx = 0; kx &lt; K; ++kx)
+                        best = std::max(best, in[(c * H + oy * S + ky) * W + ox * S + kx]);
+                out[(c * OH + oy) * OW + ox] = best;
+            }
+        }
+    }
+}</code></pre></div>
+        <div class="code"><pre><code>clang++ -std=c++17 -O3 -Wall -shared -fPIC labs/day13/conv.cpp -o build/day13/libconv.dylib</code></pre></div>
+        <p>정상이면 아무것도 출력하지 않는다. <code>clang++</code>가 없으면 <code>xcode-select --install</code>로 설치한다. GB 단위 공간을 쓰므로 디스크 여유를 먼저 확인한다. <code>build/</code>는 <code>.gitignore</code>에 있다.</p></li>
+
+      <li><h3>PyTorch와 값이 같은지 확인하기</h3>
+        <p>무작위 입력과 가중치를 C++ 함수와 <code>F.conv2d</code>에 똑같이 넣는다. 출력 크기는 식으로 먼저 계산해 버퍼를 잡는다. 식이 틀리면 모양 비교에서 멈춘다.</p>
+        <div class="code"><span class="file">labs/day13/conv_check.py</span><pre><code>"""Day 13: C++ 루프가 F.conv2d, F.max_pool2d와 같은 값을 내는지 확인하고 시간을 잰다."""
+import ctypes
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn import functional as F
+
+LIB = Path("build/day13/libconv.dylib")
+INT = ctypes.c_int
+FLOATS = np.ctypeslib.ndpointer(np.float32, flags="C_CONTIGUOUS")   # dtype과 연속성을 검사한다
+
+
+def load_lib() -&gt; ctypes.CDLL:
+    lib = ctypes.CDLL(str(LIB.resolve()))
+    lib.conv2d.argtypes = [FLOATS, INT, INT, INT, FLOATS, FLOATS, INT, INT, INT, INT, FLOATS]
+    lib.conv2d.restype = None
+    lib.max_pool2d.argtypes = [FLOATS, INT, INT, INT, INT, INT, FLOATS]
+    lib.max_pool2d.restype = None
+    return lib
+
+
+def out_size(n: int, k: int, s: int = 1, p: int = 0) -&gt; int:
+    return (n + 2 * p - k) // s + 1
+
+
+def best_ms(fn: Callable[[], object], repeat: int = 20) -&gt; float:
+    times = []
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - t0)
+    return min(times) * 1000
+
+
+def main() -&gt; None:
+    torch.set_num_threads(1)                    # C++ 루프와 같은 조건으로 잰다
+    lib = load_lib()
+    rng = np.random.default_rng(0)
+    cases = [                                   # C, H, W, M, K, S, P
+        (1, 16, 16, 8, 3, 1, 1),
+        (3, 32, 32, 16, 3, 1, 1),
+        (3, 33, 20, 8, 5, 2, 2),
+        (4, 16, 16, 4, 2, 2, 0),
+        (3, 224, 224, 32, 3, 2, 1),
+    ]
+    print(f"{'C,H,W':&lt;14}{'M,K,S,P':&lt;12}{'output':&lt;16}"
+          f"{'max diff':&gt;9}{'loop ms':&gt;9}{'torch ms':&gt;9}")
+    for C, H, W, M, K, S, P in cases:
+        x = rng.standard_normal((C, H, W), dtype=np.float32)
+        w = rng.standard_normal((M, C, K, K), dtype=np.float32)
+        b = rng.standard_normal(M, dtype=np.float32)
+        out = np.empty((M, out_size(H, K, S, P), out_size(W, K, S, P)), dtype=np.float32)
+        tx, tw, tb = torch.from_numpy(x)[None], torch.from_numpy(w), torch.from_numpy(b)
+
+        loop_ms = best_ms(lambda: lib.conv2d(x, C, H, W, w, b, M, K, S, P, out))
+        torch_ms = best_ms(lambda: F.conv2d(tx, tw, tb, stride=S, padding=P))
+        ref = F.conv2d(tx, tw, tb, stride=S, padding=P)[0].numpy()
+        assert ref.shape == out.shape, (ref.shape, out.shape)
+        diff = float(np.abs(ref - out).max())
+        assert diff &lt; 1e-3, diff
+        print(f"{f'{C},{H},{W}':&lt;14}{f'{M},{K},{S},{P}':&lt;12}{str(out.shape):&lt;16}"
+              f"{diff:&gt;9.1e}{loop_ms:&gt;9.2f}{torch_ms:&gt;9.2f}")
+
+    x = rng.standard_normal((8, 17, 16), dtype=np.float32)
+    out = np.empty((8, out_size(17, 2, 2), out_size(16, 2, 2)), dtype=np.float32)
+    lib.max_pool2d(x, 8, 17, 16, 2, 2, out)
+    ref = F.max_pool2d(torch.from_numpy(x)[None], 2)[0].numpy()
+    print("max_pool2d", x.shape, "-&gt;", out.shape, "일치:", np.array_equal(ref, out))
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day13/conv_check.py</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>C,H,W         M,K,S,P     output           max diff  loop ms torch ms
+1,16,16       8,3,1,1     (8, 16, 16)       x.xe-xx     x.xx     x.xx
+3,32,32       16,3,1,1    (16, 32, 32)      x.xe-xx     x.xx     x.xx
+3,33,20       8,5,2,2     (8, 17, 10)       x.xe-xx     x.xx     x.xx
+4,16,16       4,2,2,0     (4, 8, 8)         x.xe-xx     x.xx     x.xx
+3,224,224     32,3,2,1    (32, 112, 112)    x.xe-xx     x.xx     x.xx
+max_pool2d (8, 17, 16) -&gt; (8, 8, 8) 일치: True</code></pre></div>
+        <p>차이가 정확히 0이 아닐 수 있다. 부동소수점 덧셈은 더하는 순서에 따라 끝자리가 달라지고, 라이브러리는 다른 순서로 더한다. 풀링은 고르기만 하므로 완전히 같다. 풀링 입력의 세로 17에서는 마지막 한 줄이 버려졌다.</p></li>
+
+      <li><h3>작은 CNN을 만들고 층마다 크기 세기</h3>
+        <p>모델은 <code>[합성곱 → ReLU → 풀링]</code> 두 번과 선형 층 하나다. 입력 크기와 출력 개수를 인자로 받으므로 Day 14의 FashionMNIST(28×28, 10클래스)에도 그대로 쓴다.</p>
+        <div class="code"><span class="file">labs/day13/cnn.py</span><pre><code>"""Day 13: 합성곱 두 층짜리 CNN. 입력은 [N, c_in, size, size]."""
+import torch
+from torch import nn
+
+
+class SmallCNN(nn.Module):
+    def __init__(self, c_in: int = 1, size: int = 16, n_out: int = 1, width: int = 8,
+                 mean: float = 0.0, std: float = 1.0) -&gt; None:
+        super().__init__()
+        self.register_buffer("mean", torch.tensor(float(mean)))
+        self.register_buffer("std", torch.tensor(float(std)))
+        self.features = nn.Sequential(
+            nn.Conv2d(c_in, width, kernel_size=3, padding=1),           # 크기 유지
+            nn.ReLU(),
+            nn.MaxPool2d(2),                                            # 1/2
+            nn.Conv2d(width, 2 * width, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),                                            # 1/4
+        )
+        side = size // 2 // 2                                           # 풀링 두 번
+        self.head = nn.Sequential(nn.Flatten(), nn.Linear(2 * width * side * side, n_out))
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        x = (x - self.mean) / self.std
+        out = self.head(self.features(x))
+        return out[:, 0] if out.shape[1] == 1 else out                  # 이진 분류면 (N,)</code></pre></div>
+        <div class="code"><span class="file">labs/day13/layer_table.py</span><pre><code>"""Day 13: 층마다 출력 모양, 가중치 수, 곱셈 수(MACs)를 센다."""
+import torch
+from torch import nn
+
+from cnn import SmallCNN
+from model import MLP
+
+
+def show(title: str, model: nn.Module, x: torch.Tensor) -&gt; None:
+    """배치 크기 1로 부를 것. 편향을 더하는 계산은 세지 않는다."""
+    print(f"[{title}]")
+    print(f"  {'layer':&lt;11}{'output':&lt;17}{'params':&gt;8}{'MACs':&gt;9}")
+    total = [0, 0]
+
+    def hook(mod: nn.Module, args: tuple, out: torch.Tensor) -&gt; None:
+        params = sum(p.numel() for p in mod.parameters())
+        macs = 0
+        if isinstance(mod, nn.Conv2d):
+            macs = out[0].numel() * mod.weight[0].numel()   # 출력 칸 수 x (C*K*K)
+        elif isinstance(mod, nn.Linear):
+            macs = mod.weight.numel()
+        total[0] += params
+        total[1] += macs
+        print(f"  {type(mod).__name__:&lt;11}{str(tuple(out.shape)):&lt;17}{params:&gt;8,}{macs:&gt;9,}")
+
+    leaves = [m for m in model.modules() if not list(m.children())]
+    handles = [m.register_forward_hook(hook) for m in leaves]   # forward가 끝날 때마다 불린다
+    with torch.no_grad():
+        model(x)
+    for h in handles:
+        h.remove()
+    print(f"  {'total':&lt;28}{total[0]:&gt;8,}{total[1]:&gt;9,}")
+
+
+def main() -&gt; None:
+    torch.manual_seed(0)
+    x = torch.zeros(1, 1, 16, 16)
+    show("MLP", nn.Sequential(nn.Flatten(), MLP(16 * 16, 32)), x)
+    cnn = SmallCNN()
+    show("CNN", cnn, x)
+
+    print("[3픽셀 옮기기]")
+    x[..., 3:9, 3:9] = torch.rand(6, 6)
+    moved = torch.roll(x, 3, dims=3)                        # 도형이 안쪽에 있어 넘치지 않는다
+    conv = cnn.features[0]
+    with torch.no_grad():
+        same = torch.allclose(conv(moved), torch.roll(conv(x), 3, dims=3), atol=1e-6)
+    print("  conv(옮긴 입력) == 옮긴 conv(입력):", same)
+
+    print("[입력 크기가 다르면]")
+    with torch.no_grad():
+        print("  features:", tuple(cnn.features(torch.zeros(1, 1, 20, 20)).shape))
+        try:
+            cnn(torch.zeros(1, 1, 20, 20))
+        except RuntimeError as e:
+            print("  head    :", e)
+
+    print("[Day 14 준비]")
+    m14 = SmallCNN(size=28, n_out=10)
+    print("  출력", tuple(m14(torch.zeros(2, 1, 28, 28)).shape),
+          "가중치", f"{sum(p.numel() for p in m14.parameters()):,}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day13/layer_table.py</code></pre></div>
+        <div class="out">예상 출력<pre><code>[MLP]
+  layer      output             params     MACs
+  Flatten    (1, 256)                0        0
+  Linear     (1, 32)             8,224    8,192
+  Dropout    (1, 32)                 0        0
+  Linear     (1, 1)                 33       32
+  total                          8,257    8,224
+[CNN]
+  layer      output             params     MACs
+  Conv2d     (1, 8, 16, 16)         80   18,432
+  ReLU       (1, 8, 16, 16)          0        0
+  MaxPool2d  (1, 8, 8, 8)            0        0
+  Conv2d     (1, 16, 8, 8)       1,168   73,728
+  ReLU       (1, 16, 8, 8)           0        0
+  MaxPool2d  (1, 16, 4, 4)           0        0
+  Flatten    (1, 256)                0        0
+  Linear     (1, 1)                257      256
+  total                          1,505   92,416
+[3픽셀 옮기기]
+  conv(옮긴 입력) == 옮긴 conv(입력): True
+[입력 크기가 다르면]
+  features: (1, 16, 5, 5)
+  head    : mat1 and mat2 shapes cannot be multiplied (1x400 and 256x1)
+[Day 14 준비]
+  출력 (2, 10) 가중치 9,098</code></pre></div>
+        <p>실행하기 전에 두 <code>Conv2d</code> 행의 숫자를 식으로 먼저 계산해 본다. 첫 층은 8 × (1·9 + 1) = 80, 둘째 층은 16 × (8·9 + 1) = 1,168이다. 마지막 오류는 CNN을 쓰면서 자주 만난다. 합성곱 부분은 어떤 크기든 받지만 선형 층은 크기가 고정이다. 1x400은 실제로 들어온 16·5·5이고 256은 만들 때 정한 16·4·4다.</p></li>
+
+      <li><h3>MLP와 CNN을 같은 조건으로 학습하기</h3>
+        <p>데이터, 배치 순서, 옵티마이저, <code>engine.py</code>가 모두 같고 모델만 다르다. 학습 데이터는 Day 12와 같은 200장이다.</p>
+        <div class="code"><span class="file">labs/day13/train_compare.py</span><pre><code>"""Day 13: 같은 데이터와 같은 engine.py로 MLP와 CNN을 비교한다."""
+import argparse
+import time
+
+import torch
+from torch import nn
+
+from cnn import SmallCNN
+from dataset import ROOT, ShapeFolder, make_transform
+from engine import evaluate, fit
+from model import MLP
+from train_folder import correct, make_loader, pixel_stats
+
+
+def build(name: str, mean: float, std: float) -&gt; nn.Module:
+    if name == "mlp":
+        return nn.Sequential(nn.Flatten(), MLP(16 * 16, 32, mean=mean, std=std))
+    return SmallCNN(c_in=1, size=16, n_out=1, mean=mean, std=std)
+
+
+def parse_args() -&gt; argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--augment", action="store_true")
+    ap.add_argument("--n-train", type=int, default=200, help="최대 2000")
+    ap.add_argument("--epochs", type=int, default=100)
+    ap.add_argument("--device", choices=["cpu", "mps"], default="cpu")
+    ap.add_argument("--seed", type=int, default=0)
+    return ap.parse_args()
+
+
+def main() -&gt; None:
+    args = parse_args()
+    device = torch.device(args.device)
+    plain = make_transform(False)
+    train_ds = ShapeFolder(ROOT, "train", make_transform(args.augment), args.n_train)
+    val_ds = ShapeFolder(ROOT, "val", plain)
+    mean, std = pixel_stats(ShapeFolder(ROOT, "train", plain, args.n_train))
+    val_loader = make_loader(val_ds, 256, False, 0)
+    loss_fn = nn.BCEWithLogitsLoss()
+
+    rows = []
+    for name in ("mlp", "cnn"):
+        print(f"== {name} ==")
+        torch.manual_seed(args.seed)
+        model = build(name, mean, std).to(device)
+        train_loader = make_loader(train_ds, 32, True, 0, args.seed)    # 배치 순서도 같게
+        opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+        t0 = time.perf_counter()
+        res = fit(model, train_loader, val_loader, loss_fn, opt, device,
+                  args.epochs, correct, log_every=20)
+        sec = time.perf_counter() - t0
+        loss, acc = evaluate(model, val_loader, loss_fn, device, correct)
+        n_params = sum(p.numel() for p in model.parameters())
+        rows.append((name, n_params, res.best_epoch, loss, acc, sec))
+
+    print(f"\n{'model':&lt;7}{'params':&gt;8}{'best':&gt;6}{'val loss':&gt;10}{'val acc':&gt;9}{'sec':&gt;7}")
+    for name, n_params, best, loss, acc, sec in rows:
+        print(f"{name:&lt;7}{n_params:&gt;8,}{best:&gt;6}{loss:&gt;10.4f}{acc:&gt;9.1%}{sec:&gt;7.1f}")
+
+
+if __name__ == "__main__":
+    main()</code></pre></div>
+        <div class="code"><pre><code>python labs/day13/train_compare.py
+python labs/day13/train_compare.py --seed 1
+python labs/day13/train_compare.py --n-train 2000</code></pre></div>
+        <div class="out">예상 출력(형식 예시, x 자리의 숫자는 직접 확인한다)<pre><code>== mlp ==
+epoch     train       val  va_acc
+    1    0.xxxx    0.xxxx   xx.x%
+  ...
+== cnn ==
+  ...
+
+model    params  best  val loss  val acc    sec
+mlp       8,257   xxx    0.xxxx    xx.x%    x.x
+cnn       1,505   xxx    0.xxxx    xx.x%    x.x</code></pre></div>
+        <p>볼 곳은 세 군데다.</p>
+        <ul>
+          <li>가중치가 5분의 1인 CNN의 검증 손실이 MLP보다 낮은지 본다. 학습 200장, 검증 300장이면 시드에 따라 숫자가 흔들리므로 시드를 두세 개 돌려 보고 말한다.</li>
+          <li>학습 손실과 검증 손실의 간격을 두 모델에서 비교한다. 가중치를 공유하면 이미지를 통째로 외우기가 어려워진다.</li>
+          <li><code>best</code>가 마지막 에폭에 붙어 있으면 아직 덜 학습한 것이다. <code>--epochs</code>를 늘려 다시 비교한다.</li>
+        </ul></li>
+    </ol>
+    <div class="try">
+      <h3>직접 바꿔 보기</h3>
+      <ol>
+        <li><code>conv.cpp</code>의 루프 순서를 <code>m, c, ky, kx, oy, ox</code>로 바꾼다. <code>out</code>을 먼저 <code>bias[m]</code>으로 채우고 안쪽에서 <code>out[...] += w * in[...]</code>을 한다. 224 입력의 loop ms가 어떻게 달라지는지 적는다. 원래 순서는 변수 하나에 차례로 더하므로 컴파일러가 덧셈 순서를 바꾸지 못하고, 바꾼 순서는 서로 다른 칸에 더하므로 벡터화하기 쉽다.</li>
+        <li><code>SmallCNN</code>의 <code>head</code>를 <code>nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(2 * width, n_out)</code>으로 바꾼다. 가중치가 1,265개로 줄고 20×20 입력도 오류 없이 지나가야 한다. 검증 손실이 어떻게 변하는지도 적는다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="quiz">
+  <div class="wrap">
+    <h2>확인 문제</h2>
+    <div class="quiz">
+      <div class="q"><p>1. <code>[1, 28, 28]</code> 입력이 <code>Conv2d(1, 16, 5)</code>, <code>MaxPool2d(2)</code>, <code>Conv2d(16, 32, 3, padding=1)</code>, <code>MaxPool2d(2)</code>를 지난다. 뒤에 붙일 <code>nn.Linear</code>의 입력 개수는?</p>
+        <details><summary>답 보기</summary>1,152다. 첫 합성곱은 패딩이 없어 28 − 5 + 1 = 24, 풀링으로 12, 둘째 합성곱은 크기를 지켜 12, 풀링으로 6이다. 채널이 32이므로 32 × 6 × 6 = 1,152다.</details></div>
+      <div class="q"><p>2. <code>Conv2d(64, 128, 3, padding=1)</code>에 56×56 특징 맵이 들어온다. 가중치 수와 곱셈 수는? 입력이 112×112로 커지면 각각 어떻게 되나?</p>
+        <details><summary>답 보기</summary>가중치는 128 × (64·9 + 1) = 73,856개다. 곱셈은 출력 칸마다 64·9 = 576번이므로 128 × 56 × 56 × 576 = 231,211,008번, 약 2.3억 번이다. 입력이 112×112면 가중치는 그대로이고 곱셈은 4배가 된다.</details></div>
+      <div class="q"><p>3. 크기를 지키려고 <code>nn.MaxPool2d(3, padding=1)</code>을 썼는데 16×16이 6×6이 되었다. 이유와 고치는 방법은?</p>
+        <details><summary>답 보기</summary><code>MaxPool2d</code>의 stride 기본값은 창 크기와 같아서 3이다. (16 + 2 − 3) / 3 + 1 = 5 + 1 = 6이 된다. <code>stride=1</code>을 적으면 (16 + 2 − 3) / 1 + 1 = 16이다. <code>Conv2d</code>의 기본값 1과 달라서 생기는 실수다.</details></div>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>더 보기</h2>
+    <ul>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch 문서: torch.nn.Conv2d</a> (출력 크기 식, dilation과 groups)</li>
+      <li><a href="https://arxiv.org/abs/1603.07285">Dumoulin, Visin: A guide to convolution arithmetic for deep learning</a> (패딩과 stride 조합별 그림)</li>
+      <li><a href="https://cs231n.github.io/convolutional-networks/">CS231n 강의 노트: Convolutional Networks</a></li>
+    </ul>
+    <p class="license">라이선스: PyTorch·torchvision·numpy(BSD 계열), OpenCV(Apache-2.0)는 상용 사용이 가능하다. 오늘 데이터는 직접 만든 합성 이미지이고, 사전학습 모델은 쓰지 않는다.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p class="nextup">다음 시간 · Day 14. 주간 실습: FashionMNIST CNN. 오늘 만든 <code>SmallCNN</code>을 28×28 옷 이미지 10클래스로 학습하고 혼동행렬로 평가한다.</p>
+  <a data-nav="prev" hidden>← 이전 교안</a> · <a href="../">전체 목록</a> · <a data-nav="next" hidden>다음 교안 →</a>
+</footer>
+
+<script src="../assets/lesson.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const IMG=['001000100','010001000','008888001','108988000','008898010','008888100','010000000','000100000','100001001'].map(r=>[...r].map(Number));
+const st={op:'v',n:8,k:3,s:1,p:1,i:33,pick:null};
+const AY=22,KX=312,OY=342;
+let g=null,outs=[],ins=[],reads=[],timer=null;
+
+/* ---- 계산 ---- */
+const side=(j,k)=>j<Math.floor(k/2)?-1:(j>=Math.ceil(k/2)?1:0);
+const weight=(ky,kx)=>st.op=='v'?side(kx,g.k):st.op=='h'?side(ky,g.k):1;
+const at=(y,x)=>y>=0&&x>=0&&y<g.n&&x<g.n?IMG[y][x]:null;
+function calc(oy,ox){
+  const y0=oy*g.s-g.p,x0=ox*g.s-g.p;
+  let sum=0,best=-Infinity;
+  for(let ky=0;ky<g.k;ky++)for(let kx=0;kx<g.k;kx++){
+    const v=at(y0+ky,x0+kx);
+    if(v===null)continue;
+    best=Math.max(best,v);
+    sum+=weight(ky,kx)*v;
+  }
+  return st.op=='m'?best:st.op=='a'?sum/(g.k*g.k):sum;
+}
+const minus=s=>String(s).replace('-','−');
+const fmt=v=>st.op=='a'?v.toFixed(1):minus(v);
+
+/* ---- 격자 만들기: 설정이 바뀔 때만 ---- */
+function txt(x,y,size,s,cls){return `<text class="num ${cls||''}" x="${x}" y="${y+size*0.36}" font-size="${size}">${s}</text>`}
+function build(){
+  const n=st.n,k=st.k,s=st.s,p=st.op=='m'?Math.min(st.p,Math.floor(k/2)):st.p;
+  const q=n+2*p,rem=(q-k)%s,o=(q-k-rem)/s+1;
+  const uses=Array.from({length:q},(_,j)=>{let c=0;for(let t=0;t<o;t++)if(t*s<=j&&j<t*s+k)c++;return c});
+  g={n,k,s,p,q,rem,o,uses,ci:Math.min(32,290/q),kc:Math.min(34,128/k),co:Math.min(28,224/o),val:[]};
+  for(let y=0;y<o;y++)for(let x=0;x<o;x++)g.val.push(calc(y,x));
+  const c=g.ci;
+  let h=`<text class="cap" x="0" y="14">입력 ${n} × ${n}${p?` · 둘레 점선은 패딩 ${p}`:' · 패딩 없음'}</text>`;
+  for(let Y=0;Y<q;Y++)for(let X=0;X<q;X++){
+    const v=at(Y-p,X-p),x=X*c,y=AY+Y*c;
+    if(v===null){
+      h+=`<rect class="pd" x="${x}" y="${y}" width="${c}" height="${c}"/>`+(st.op=='m'?'':txt(x+c/2,y+c/2,c*0.36,'0','z'));
+      continue;
+    }
+    h+=`<g class="cell ic" data-y="${Y-p}" data-x="${X-p}" tabindex="-1" role="button" aria-label="입력 ${Y-p}행 ${X-p}열, 값 ${v}">`+
+      `<rect class="bx" x="${x}" y="${y}" width="${c}" height="${c}"/><rect class="tn" x="${x}" y="${y}" width="${c}" height="${c}" fill-opacity="${(v/9*0.36).toFixed(3)}"/>`+
+      txt(x+c/2,y+c/2,c*0.42,v)+`</g>`;
+    if(!uses[Y]||!uses[X])h+=`<line class="un" x1="${x+3}" y1="${y+c-3}" x2="${x+c-3}" y2="${y+3}"/>`;
+  }
+  /* 가중치와 읽은 값 */
+  const kc=g.kc;let ky0=AY;
+  if(st.op=='m'){
+    h+=`<text class="cap" x="${KX}" y="14">가중치 없음</text>`;
+    ky0=AY+14;
+    h+=`<text class="capm" x="${KX}" y="${ky0-2}">창이 읽은 값</text>`;
+    ky0+=6;
+  }else{
+    h+=`<text class="cap" x="${KX}" y="14">가중치 ${k} × ${k}</text>`;
+    for(let a=0;a<k;a++)for(let b=0;b<k;b++){
+      const w=weight(a,b),x=KX+b*kc,y=AY+a*kc;
+      h+=`<rect class="bx" x="${x}" y="${y}" width="${kc}" height="${kc}"/>`+
+        (w?`<rect class="${w>0?'tp':'tn'}" x="${x}" y="${y}" width="${kc}" height="${kc}" fill-opacity=".28"/>`:'')+
+        txt(x+kc/2,y+kc/2,st.op=='a'?Math.min(11,kc*0.36):kc*0.4,st.op=='a'?`1/${k*k}`:minus(w));
+    }
+    ky0=AY+k*kc+20;
+    h+=`<text class="cap" x="${KX}" y="${ky0}">창이 읽은 값</text>`;
+    ky0+=8;
+  }
+  for(let a=0;a<k;a++)for(let b=0;b<k;b++){
+    const x=KX+b*kc,y=ky0+a*kc;
+    h+=`<g class="rd"><rect class="bx" x="${x}" y="${y}" width="${kc}" height="${kc}"/><rect class="tp tint" x="${x}" y="${y}" width="${kc}" height="${kc}" fill-opacity="0"/>${txt(x+kc/2,y+kc/2,kc*0.4,'')}</g>`;
+  }
+  /* 출력 */
+  const d=g.co,mx=Math.max(1e-9,...g.val.map(Math.abs));
+  h+=`<text class="cap" x="0" y="${OY-8}">출력 ${o} × ${o}</text>`;
+  for(let y=0;y<o;y++)for(let x=0;x<o;x++){
+    const v=g.val[y*o+x],px=x*d,py=OY+y*d;
+    h+=`<g class="cell oc" data-i="${y*o+x}" tabindex="-1" role="button" aria-label="출력 ${y}행 ${x}열"><rect class="bx" x="${px}" y="${py}" width="${d}" height="${d}"/>`+
+      `<rect class="tint ${v<0?'tn':'tp'}" x="${px}" y="${py}" width="${d}" height="${d}" fill-opacity="${(Math.abs(v)/mx*0.42).toFixed(3)}"/>`+
+      txt(px+d/2,py+d/2,d*0.4,fmt(v))+`</g>`;
+  }
+  /* 오른쪽 아래 계산식 */
+  const lost=Math.max(0,rem-p);
+  const tail=rem==0?'나머지 0 · 끝까지 읽는다':lost?`나머지 ${rem} · 끝 ${lost}줄을 안 읽는다`:`나머지 ${rem} · 끝의 패딩만 남는다`;
+  h+=`<text class="capm" x="246" y="${OY+14}">⌊(N + 2P − K) / S⌋ + 1</text>`+
+    `<text class="cap" x="246" y="${OY+36}">⌊(${n} + ${2*p} − ${k}) / ${s}⌋ + 1</text>`+
+    `<text class="big" x="246" y="${OY+70}" font-size="28" fill="var(--ac)">= ${o}</text>`+
+    `<text class="capm" x="246" y="${OY+94}">${tail}</text>`+
+    (s>k?`<text class="capm" x="246" y="${OY+112}">S &gt; K라 사이 칸을 건너뛴다</text>`:'')+
+    `<text class="capm" x="246" y="${OY+142}">지금 쓰는 칸</text><text class="cap" id="cell" x="246" y="${OY+164}" font-size="12"></text>`;
+  h+=`<rect id="win" x="0" y="0" width="${k*c}" height="${k*c}"/><rect id="cur" x="0" y="0" width="${d}" height="${d}"/>`+
+    `<rect id="isel" visibility="hidden" width="${c}" height="${c}"/><rect id="hit" visibility="hidden"/>`;
+  $('dia').innerHTML=h;
+  outs=[...$('dia').querySelectorAll('.oc')];
+  ins=[...$('dia').querySelectorAll('.ic')];
+  reads=[...$('dia').querySelectorAll('.rd')];
+  if(ins.length)ins[0].setAttribute('tabindex','0');
+  $('on').textContent=n;$('ok').textContent=k;$('os').textContent=s;
+  $('op').textContent=p+(p<st.p?' (풀링은 K/2까지)':'');
+}
+
+/* ---- 현재 칸 그리기 ---- */
+function paint(){
+  const o=g.o,oy=Math.floor(st.i/o),ox=st.i%o,y0=oy*g.s-g.p,x0=ox*g.s-g.p,val=g.val[st.i];
+  $('win').style.transform=`translate(${ox*g.s*g.ci}px,${AY+oy*g.s*g.ci}px)`;
+  $('cur').style.transform=`translate(${ox*g.co}px,${OY+oy*g.co}px)`;
+  outs.forEach((e,j)=>{e.classList.toggle('done',j<=st.i);e.setAttribute('tabindex',j==st.i?'0':'-1')});
+  let marked=false;
+  reads.forEach((e,j)=>{
+    const v=at(y0+Math.floor(j/g.k),x0+j%g.k),t=e.querySelector('text');
+    t.textContent=v===null?(st.op=='m'?'':'0'):v;
+    t.classList.toggle('z',v===null);
+    const on=st.op=='m'&&!marked&&v===val;
+    if(on)marked=true;
+    e.querySelector('.tint').setAttribute('fill-opacity',on?'.45':'0');
+  });
+  $('cell').textContent=`out[${oy}][${ox}] = ${fmt(val)}`;
+  const last=st.i==o*o-1;
+  $('now').innerHTML=`<span>${st.i+1}/${o*o}</span>oy = ${oy}, ox = ${ox}. 창이 행 ${minus(y0)}~${minus(y0+g.k-1)}, 열 ${minus(x0)}~${minus(x0+g.k-1)}을 읽어 ${fmt(val)}을(를) 쓴다.${last?' 출력이 다 찼다.':''}`;
+  const pk=st.pick,is=$('isel'),hit=$('hit');
+  is.setAttribute('visibility',pk?'visible':'hidden');
+  hit.setAttribute('visibility','hidden');
+  if(pk){
+    is.setAttribute('x',(pk.x+g.p)*g.ci);is.setAttribute('y',AY+(pk.y+g.p)*g.ci);
+    const ry=range(pk.y),rx=range(pk.x);
+    if(ry&&rx){
+      hit.setAttribute('visibility','visible');
+      hit.setAttribute('x',rx[0]*g.co);hit.setAttribute('y',OY+ry[0]*g.co);
+      hit.setAttribute('width',(rx[1]-rx[0]+1)*g.co);hit.setAttribute('height',(ry[1]-ry[0]+1)*g.co);
+    }
+    detIn(pk,ry,rx);
+  }else detOut(oy,ox,y0,x0,val);
+}
+/* 입력 좌표 v를 읽는 출력 좌표의 처음과 끝 */
+function range(v){
+  let a=-1,b=-1;
+  for(let t=0;t<g.o;t++)if(t*g.s<=v+g.p&&v+g.p<t*g.s+g.k){if(a<0)a=t;b=t}
+  return a<0?null:[a,b];
+}
+function caution(){
+  const r=[],lost=Math.max(0,g.rem-g.p);
+  if(lost)r.push(`나눗셈의 나머지 때문에 오른쪽과 아래 끝 ${lost}줄은 어느 창에도 들어가지 않는다.`);
+  if(g.s>g.k)r.push('보폭이 창보다 커서 창 사이의 픽셀을 건너뛴다.');
+  if(st.op!='m'&&g.k%2==0&&g.s==1)r.push('K가 짝수면 양쪽에 같은 패딩을 넣어서는 출력 크기를 입력과 같게 만들 수 없다.');
+  return r.join(' ');
+}
+function detOut(oy,ox,y0,x0,val){
+  const k=g.k,lines=[];let touches=false;
+  const seen=[];
+  for(let a=0;a<k;a++){
+    const t=[];let sum=0;
+    for(let b=0;b<k;b++){
+      const v=at(y0+a,x0+b);
+      if(v===null)touches=true;else seen.push(v);
+      const w=weight(a,b),u=v===null?0:v;
+      sum+=w*u;
+      if(st.op=='m')t.push(v===null?'패딩':v);
+      else if(st.op=='a')t.push(u);
+      else t.push(`${minus(w)}·${u}`);
+    }
+    lines.push(st.op=='m'?t.join(', '):`${t.join(' + ')} = ${minus(sum)}`);
+  }
+  const end=st.op=='m'?`최댓값 = ${val}`:st.op=='a'?`모두 더해 ${k*k}로 나누면 ${fmt(val)}`:`모두 더하면 ${fmt(val)}`;
+  const mean=st.op=='v'?(val>0?'창의 오른쪽이 왼쪽보다 밝다. 밝은 물체의 왼쪽 경계에서 큰 양수가 나온다.':val<0?'창의 왼쪽이 오른쪽보다 밝다. 밝은 물체의 오른쪽 경계에서 큰 음수가 나온다.':'왼쪽과 오른쪽의 합이 같다. 세로 경계가 없다.')
+    :st.op=='h'?(val>0?'창의 아래쪽이 위쪽보다 밝다. 밝은 물체의 위쪽 경계에서 큰 양수가 나온다.':val<0?'창의 위쪽이 아래쪽보다 밝다. 밝은 물체의 아래쪽 경계에서 큰 음수가 나온다.':'위쪽과 아래쪽의 합이 같다. 가로 경계가 없다.')
+    :st.op=='a'?('창 안의 평균이다. 잡음은 줄고 경계는 흐려진다.'+(touches?' 패딩의 0도 함께 나누므로 가장자리는 실제보다 어둡게 나온다.':''))
+    :'창 안에서 가장 강한 반응 하나만 남긴다. 창 안의 어느 칸이었는지는 출력에 남지 않는다.';
+  const mem=touches?(st.op=='m'?'창 일부가 패딩이다. 풀링의 패딩은 −∞로 치므로 최댓값에 영향을 주지 않는다.':'창 일부가 패딩이다. 배열에 없는 칸이므로 C++에서는 범위를 검사해 건너뛴다. 0을 더한 것과 같다.')
+    :`in + ${y0*g.n+x0}에서 시작해 float ${k}개를 읽는다. 다음 행의 시작은 ${g.n}칸 뒤다.`;
+  const cells=g.o*g.o,cau=caution();
+  $('det').innerHTML=`<h2>출력 [${oy}][${ox}] = ${fmt(val)}</h2><div class="mod"><code>${st.op=='m'?'max(in[y][x])':'sum += w[ky][kx] * in[y][x]'}</code></div><dl>`+
+    `<dt>창의 위치</dt><dd>y = ${oy}·${g.s} − ${g.p} = ${minus(y0)}부터, x = ${ox}·${g.s} − ${g.p} = ${minus(x0)}부터 ${k}칸씩</dd>`+
+    `<dt>계산 (ky마다 한 줄)</dt><dd class="calc">${lines.join('<br>')}<br><b>${end}</b></dd>`+
+    `<dt>뜻</dt><dd>${mean}</dd><dt>메모리</dt><dd>${mem}</dd>`+
+    `<dt>다시 쓰는 가중치</dt><dd>${st.op=='m'?'풀링에는 가중치가 없다. 학습할 것도 없다.':`가중치 ${k*k}개로 출력 ${cells}칸을 모두 계산한다. 곱셈은 ${k*k} × ${cells} = ${(k*k*cells).toLocaleString('en-US')}번이다.`}</dd>`+
+    (cau?`<dt>주의</dt><dd class="hook">${cau}</dd>`:'')+`</dl>`;
+}
+function detIn(pk,ry,rx){
+  const cnt=ry&&rx?g.uses[pk.y+g.p]*g.uses[pk.x+g.p]:0,mx=Math.max(...g.uses)**2,cau=caution();
+  $('det').innerHTML=`<h2>입력 [${pk.y}][${pk.x}] = ${IMG[pk.y][pk.x]}</h2><div class="mod"><code>in[${pk.y} * ${g.n} + ${pk.x}] = in[${pk.y*g.n+pk.x}]</code></div><dl>`+
+    `<dt>이 픽셀을 읽는 출력</dt><dd>${cnt?`${cnt}칸: 행 ${ry[0]}~${ry[1]}, 열 ${rx[0]}~${rx[1]} (파란 테두리)`:'없음'}</dd>`+
+    `<dt>뜻</dt><dd>${cnt?(cnt<mx?`이 설정에서 가장 많이 읽히는 픽셀은 ${mx}번 읽힌다. 이 픽셀은 그보다 적게 읽혀 출력에 주는 영향이 작다. 패딩을 늘리면 가장자리 픽셀이 읽히는 횟수가 늘어난다.`:`이 설정에서 가장 많이 읽히는 픽셀 가운데 하나다. 역전파에서는 이 출력 ${cnt}칸의 기울기가 모두 이 픽셀로 모인다.`):'이 픽셀 값을 바꿔도 출력은 달라지지 않는다. 오류나 경고는 없다.'}</dd>`+
+    (cau?`<dt>주의</dt><dd class="hook">${cau}</dd>`:'')+`<dt>돌아가기</dt><dd>출력 칸을 누르면 그 칸의 계산을 다시 보여 준다.</dd></dl>`;
+}
+
+/* ---- 조작 ---- */
+const last=()=>g.o*g.o-1;
+function go(i){st.pick=null;st.i=Math.max(0,Math.min(last(),i));paint()}
+function rebuild(change){
+  stop();
+  const f=g?st.i/Math.max(1,last()):0;
+  change();
+  st.pick=null;build();
+  st.i=Math.round(f*last());
+  paint();
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='재생';$('det').setAttribute('aria-live','polite');$('now').setAttribute('aria-live','polite')}
+$('play').addEventListener('click',()=>{
+  if(timer){stop();return}
+  if(st.i>=last())go(0);else go(st.i);
+  $('play').textContent='멈춤';
+  $('det').setAttribute('aria-live','off');$('now').setAttribute('aria-live','off');
+  timer=setInterval(()=>{if(st.i>=last()){stop();return}go(st.i+1)},matchMedia('(prefers-reduced-motion: reduce)').matches?900:320);
+});
+$('prev').addEventListener('click',()=>{stop();go(st.i-1)});
+$('next').addEventListener('click',()=>{stop();go(st.i+1)});
+$('full').addEventListener('click',()=>{stop();go(last())});
+$('ops').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  document.querySelectorAll('#ops button').forEach(x=>x.setAttribute('aria-pressed',x==b));
+  rebuild(()=>{st.op=b.dataset.op});
+});
+for(const key of ['n','k','s','p'])$('r'+key).addEventListener('input',e=>rebuild(()=>{st[key]=Number(e.target.value)}));
+function activate(c){
+  stop();
+  if(c.classList.contains('oc')){go(Number(c.dataset.i));return}
+  st.pick={y:Number(c.dataset.y),x:Number(c.dataset.x)};
+  ins.forEach(e=>e.setAttribute('tabindex',e==c?'0':'-1'));
+  paint();
+}
+$('dia').addEventListener('click',e=>{const c=e.target.closest('.cell');if(c)activate(c)});
+$('dia').addEventListener('keydown',e=>{
+  const c=e.target.closest('.cell');if(!c)return;
+  if(e.key=='Enter'||e.key==' '){e.preventDefault();activate(c);return}
+  const mv={ArrowRight:[0,1],ArrowLeft:[0,-1],ArrowDown:[1,0],ArrowUp:[-1,0]}[e.key];
+  if(!mv)return;
+  e.preventDefault();
+  const isOut=c.classList.contains('oc'),list=isOut?outs:ins,w=isOut?g.o:g.n,j=list.indexOf(c);
+  const y=Math.floor(j/w)+mv[0],x=j%w+mv[1];
+  if(y<0||x<0||y>=w||x>=w)return;
+  const t=list[y*w+x];
+  activate(t);t.focus();
+});
+
+/* ---- 층 쌓기 계산기 ---- */
+const net={size:16,layers:['c','p','c','p']};
+const num=v=>v.toLocaleString('en-US');
+function stack(){
+  let size=net.size,ch=1,h=0,r=1,j=1,tp=0,tm=0;
+  const row=(name,shape,rf,p,m)=>`<tr><td>${name}</td><td><code>${shape}</code></td><td>${rf}</td><td>${num(p)}</td><td>${num(m)}</td></tr>`;
+  const rfc=()=>`${r} × ${r}<span class="rf"><i style="width:${Math.min(100,r/net.size*100).toFixed(1)}%"></i></span>`;
+  let body=row('입력',`[1, ${size}, ${size}]`,rfc(),0,0);
+  for(const t of net.layers){
+    let p=0,m=0,name='MaxPool 2×2';
+    if(t=='p'){size=Math.floor((size-2)/2)+1;r+=j;j*=2;h++}
+    else{
+      const s=t=='s'?2:1;
+      if(s==2)h++;
+      const out=8*2**h;
+      size=Math.floor((size+2-3)/s)+1;
+      p=out*(ch*9+1);m=out*size*size*ch*9;
+      r+=2*j;j*=s;ch=out;
+      name=s==2?'Conv 3×3, S2':'Conv 3×3';
+    }
+    tp+=p;tm+=m;
+    body+=row(name,`[${ch}, ${size}, ${size}]`,rfc(),p,m);
+  }
+  const d=ch*size*size;
+  tp+=d+1;tm+=d;
+  body+=row('Flatten + Linear',`${num(d)} → 1`,'전체',d+1,d);
+  $('stack').innerHTML=`<thead><tr><th>층</th><th>출력 모양</th><th>수용 영역</th><th>가중치</th><th>곱셈(MACs)</th></tr></thead><tbody>${body}</tbody><tfoot><tr><td colspan="3">합계</td><td>${num(tp)}</td><td>${num(tm)}</td></tr></tfoot>`;
+  const full=net.layers.length>=8;
+  $('addc').disabled=full;
+  $('adds').disabled=$('addp').disabled=full||size<2;
+  $('pop').disabled=!net.layers.length;
+}
+const add=t=>()=>{net.layers.push(t);stack()};
+$('addc').addEventListener('click',add('c'));
+$('adds').addEventListener('click',add('s'));
+$('addp').addEventListener('click',add('p'));
+$('pop').addEventListener('click',()=>{net.layers.pop();stack()});
+$('isz').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  document.querySelectorAll('#isz button').forEach(x=>x.setAttribute('aria-pressed',x==b));
+  net.size=Number(b.dataset.n);net.layers=['c','p','c','p'];stack();
+});
+
+build();
+paint();
+stack();
+}
+</script>
+</body>
+</html>
